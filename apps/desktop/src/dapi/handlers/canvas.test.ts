@@ -9,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toolByName } from "@diffusionstudio/dapi";
 import { writeFileAtomic } from "../../atomic";
 import { CanvasFiles, canvasDigest } from "../../canvas-file";
+import { canvasReadPolicy } from "../../canvas-thumbnails";
 import { withProjectLock } from "../../project-write-transactions";
 import { pinProject } from "../output-policy";
-import { canvasEdit, canvasRead, forgetCanvasFileStatus, permissionPlace } from "./canvas";
+import { canvasEdit, canvasRead, canvasToolDeps, forgetCanvasFileStatus, permissionPlace } from "./canvas";
 
 import type { ToolInput } from "@diffusionstudio/dapi";
+import type { CanvasServices } from "../../canvas-ipc";
 import type { MainContext } from "../handler";
 import type { CanvasToolDeps } from "./canvas";
 
@@ -50,7 +52,8 @@ afterEach(async () => {
 
 const ctx = (extra: Partial<MainContext> = {}): MainContext =>
   ({ signal: new AbortController().signal, logs: () => [], version: "test", window: {} as MainContext["window"], project: () => open, projectRoot: () => pinned, canvas: tools, ...extra }) as MainContext;
-const read = (args: ToolInput<"canvas_read"> = {}, context = ctx()) => canvasRead(toolByName("canvas_read").input.parse(args), context);
+const read = (args: Omit<ToolInput<"canvas_read">, "project"> & { project?: string } = {}, context = ctx()) =>
+  canvasRead(toolByName("canvas_read").input.parse({ project, ...args }), context);
 const edit = (args: Omit<ToolInput<"canvas_edit">, "project"> & { project?: string }, context = ctx()) =>
   canvasEdit(toolByName("canvas_edit").input.parse({ project, ...args }), context);
 const onDisk = async () => JSON.parse(await readFile(join(project, "canvas.json"), "utf8")) as { items: Record<string, unknown>[] };
@@ -128,10 +131,18 @@ describe("canvas_read", () => {
     await expect(read()).rejects.toMatchObject({ code: "invalid-input", message: expect.stringMatching(/not valid JSON.*will not overwrite it/) });
   });
 
-  it("needs a project: the open one by default, or a project folder", async () => {
+  it("reads the project it is given, never whichever the app has open, and needs one", async () => {
+    // The user went to another project mid-turn: the chat's own project is still the one read.
+    const other = join(root, "Other");
+    await mkdir(other);
+    await writeFile(join(other, "index.tsx"), "export default <scene />;\n");
+    await writeFile(join(other, "canvas.json"), JSON.stringify({ version: 1, items: [{ id: "n_b", type: "note", x: 0, y: 0, w: 240, h: 180, text: "B" }] }));
+    await seed([{ id: "n_a", type: "note", x: 0, y: 0, w: 240, h: 180, text: "A" }]);
+    open = other;
+    expect(await read()).toMatchObject({ project, items: [{ id: "n_a" }] });
     open = null;
-    await expect(read()).rejects.toMatchObject({ code: "no-project" });
-    expect((await read({ project })).project).toBe(project);
+    expect((await read()).project).toBe(project);
+    expect(() => toolByName("canvas_read").input.parse({})).toThrow();
     await expect(read({ project: join(root, "Elsewhere") })).rejects.toMatchObject({ code: "not-found", message: expect.stringMatching(/not a Blackout project/) });
     await expect(read({ project: "Projects/Nike ad" })).rejects.toMatchObject({ code: "invalid-input" });
   });
@@ -169,6 +180,28 @@ describe("canvas_edit", () => {
     await expect(edit({ actions: [{ action: "add_file", path: join(data, "events.jsonl") }] })).rejects.toMatchObject({ code: "invalid-input" });
     await expect(edit({ actions: [{ action: "add_file", path: "file:///etc/hosts" }] })).rejects.toMatchObject({ code: "invalid-input" });
     await expect(lstat(join(project, "canvas.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("adds a draft's own files with the Canvas page's read policy, which keeps the rest of userData out", async () => {
+    // A new project lives in userData/Drafts until it is saved, and main gives the tools only the page's policy.
+    const userData = join(home, "Library", "Application Support", "Blackout");
+    project = join(userData, "Drafts", "a1b2c3");
+    await mkdir(join(project, "assets", "reference"), { recursive: true });
+    await writeFile(join(project, "index.tsx"), "export default <scene />;\n");
+    await writeFile(join(project, "brief.md"), "## Goal\n");
+    await writeFile(join(project, "assets", "reference", "ref.mp4"), "synthetic movie");
+    await mkdir(join(userData, "agent-chat"), { recursive: true });
+    await writeFile(join(userData, "agent-chat", "events.jsonl"), "{}");
+    open = project;
+    pinned = pinProject(project);
+    const linkPreviews = { preview: async () => ({}) } as unknown as CanvasServices["linkPreviews"];
+    tools = { ...canvasToolDeps({ files: tools.files as CanvasServices["files"], linkPreviews, mayRead: canvasReadPolicy({ userData, home }) }), home };
+    const result = await edit({ actions: [{ action: "add_file", path: "brief.md" }, { action: "add_file", path: join(project, "assets", "reference", "ref.mp4") }] });
+    expect(result.summary).toBe("added 2 files");
+    expect((await onDisk()).items.map((item) => item.path)).toEqual(["brief.md", "assets/reference/ref.mp4"]);
+    await expect(edit({ actions: [{ action: "add_file", path: join(userData, "agent-chat", "events.jsonl") }] })).rejects.toMatchObject({
+      code: "invalid-input", message: expect.stringMatching(/credentials or private app data/),
+    });
   });
 
   it("changes only the project the app has open, while its folder is still where it was opened", async () => {

@@ -7,20 +7,20 @@ Read a project's planning Canvas: the board where the user collects footage, ima
 | MCP tool | `canvas_read` |
 | CLI | none (MCP only) |
 
-It runs in the app without a window and works whether the user is on the Canvas or in the editor. It only reads.
+It runs in the app without a window and works whether the user is on the Canvas or in the editor. It only reads, and it reads the project you name: always pass `project`, the folder your chat works in, because the user can open another project while you work.
 
 ## Input
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `project` | `string` | the project folder, absolute (default: the project open in Blackout) |
+| `project` | `string` | the project folder, absolute: the folder the chat works in. Required; there is no default |
 | `section` | `string` | only the items inside this section, and the section itself |
 | `types` | `Array<"note" \| "section" \| "file" \| "link">` | only items of these types |
 | `limit` | `int`, 1-2000 | the most items to return, in z-order (default 500) |
 
 ```json
-{}
-{ "section": "s_7f3k2a", "types": ["file"] }
+{ "project": "/Users/me/Movies/Nike ad" }
+{ "project": "/Users/me/Movies/Nike ad", "section": "s_7f3k2a", "types": ["file"] }
 ```
 
 ## Output
@@ -53,7 +53,7 @@ A file card's `resolvedPath` goes straight to [`analyze`](./analyze.md), [`grab`
 
 ## Errors
 
-- No project is open and no `project` is given: open one, or pass `project`.
+- `project` is missing or not an absolute path.
 - The folder is not a Blackout project.
-- `canvas.json` cannot be read (not JSON, over 1 MB, a newer format version). The Canvas page shows the same error with **Reload file** and **Keep my canvas**; nothing overwrites the file until the user picks one, or it is fixed by hand.
+- `canvas.json` cannot be read (not JSON, over 1 MB, a newer format version). The Canvas page shows the same error with **Reload file** and, when the page has a canvas of its own to keep, **Keep my canvas (overwrite)**; nothing overwrites the file until the user picks one, or it is fixed by hand.
 - `section` names an item that is not on the canvas, or is not a section.

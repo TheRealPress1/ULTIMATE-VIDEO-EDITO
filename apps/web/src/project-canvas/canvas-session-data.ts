@@ -29,7 +29,12 @@
 //   edit, a newer format, too big) leaves the last good canvas on screen and
 //   saves nothing until the user picks Reload or Keep my canvas; a flush
 //   then fails at once rather than hang a quit or a turn. A newer format's
-//   file is never overwritten.
+//   file is never overwritten, and neither is one the page never read
+//   while it owes nothing: its canvas is only the empty one it started as.
+// - brief.md is written over the version the typing started from, so one an
+//   agent wrote meanwhile is a conflict, never lost. The Brief card's typing
+//   is held here while its editor is open (openBriefDraft), so leaving waits
+//   for it as it does for the canvas.
 // - Disk work runs one task at a time, so a read never lands between a write
 //   and its answer, and everything waits while a draft's folder moves.
 
@@ -64,7 +69,7 @@ import type { CanvasFileRead, CanvasFileStatus, CanvasLinkPreview } from "@deskt
 import type { MainRequestMap } from "@desktop/main-channels";
 import type { ProjectSaveState } from "@/projects/edits";
 import type { CanvasHistory } from "./canvas-history";
-import type { CanvasAgentStep, CanvasBrief, CanvasChanges, CanvasGesture, CanvasItemFields, CanvasLoadState, NewCanvasItem } from "./types";
+import type { CanvasAgentStep, CanvasBrief, CanvasBriefDraft, CanvasChanges, CanvasGesture, CanvasItemFields, CanvasLoadState, CanvasSession, NewCanvasItem } from "./types";
 
 /** How long the canvas rests after a change before it is written. */
 export const CANVAS_SAVE_DELAY = 250;
@@ -291,6 +296,8 @@ type Broken = {
 
 type OpenGesture = { start: CanvasFile; live: CanvasFile; label: string };
 
+const PASTE_CLOSED = "The canvas closed before the picture was added.";
+
 /** A gesture that does nothing: what beginGesture gives once the session is disposed. */
 const INERT_GESTURE: CanvasGesture = { update: () => {}, commit: () => {}, cancel: () => {} };
 
@@ -331,6 +338,10 @@ export class CanvasCore {
   private readonly briefLineage = new Map<string | null, string | null>();
   private briefSaves = 0;
   private briefVersion = 0;
+  /** The Brief card's typing while its editor is open (holdBriefDraft). */
+  private briefDraft: CanvasBriefDraft | null = null;
+  /** Pastes and drops still waiting on main before they add their cards: what they add is owed too. */
+  private readonly adds = new Set<Promise<unknown>>();
 
   private queue: Promise<void> = Promise.resolve();
   private queuedDrain: Promise<void> | null = null;
@@ -348,10 +359,11 @@ export class CanvasCore {
   // The project's save barrier (leaving, quitting, sending a turn) must not be
   // held hostage by a canvas.json someone else broke: what is owed here is in
   // the journal and comes back on the next open, and the page says so with its
-  // own pill. Only a real failed write blocks.
+  // own pill. Only a real failed write blocks. The Brief's typing is not
+  // brief.md's, so it is still saved.
   private readonly participant: CanvasSaveParticipant = {
     state: () => (this.broken ? { status: "saved", ...(this.savedAt ? { savedAt: this.savedAt } : {}) } : this.saveState()),
-    flush: () => (this.broken ? Promise.resolve() : this.flush()),
+    flush: () => (this.broken ? this.saveDraft() : this.flush()),
     retry: () => this.retry(),
   };
 
@@ -384,10 +396,20 @@ export class CanvasCore {
     return this.status;
   }
 
-  /** Whether a save is waiting or running. */
+  /** Whether anything is owed to disk: what writesPending() reports, or the Brief's typing. Leaving the page waits on it. */
   saving(): boolean {
-    if (!this.bridge || this.broken || this.saveError) return this.writing || this.briefSaves > 0;
-    return this.dirty() || this.writing || this.briefSaves > 0;
+    return this.writesPending() || !!this.briefDraft?.owed();
+  }
+
+  /**
+   * Whether a save is waiting or running, or a paste or drop is on its way
+   * in. The Brief's typing is left out, as a note's is: this is what the
+   * "Saving…" hint and the project's save state show.
+   */
+  writesPending(): boolean {
+    const busy = this.writing || this.briefSaves > 0 || this.adds.size > 0;
+    if (!this.bridge || this.broken || this.saveError) return busy;
+    return this.dirty() || busy;
   }
 
   /** Why the last save failed (it is tried again with the next change), or null. */
@@ -429,7 +451,7 @@ export class CanvasCore {
   saveState(): ProjectSaveState {
     if (this.broken && this.dirty()) return { status: "error", error: this.brokenMessage() };
     if (this.saveError) return { status: "error", error: this.saveError };
-    if (this.saving()) return { status: "saving" };
+    if (this.writesPending()) return { status: "saving" };
     return { status: "saved", ...(this.savedAt ? { savedAt: this.savedAt } : {}) };
   }
 
@@ -607,7 +629,13 @@ export class CanvasCore {
 
   async addFiles(paths: readonly string[], at?: CanvasPoint): Promise<string[]> {
     if (!paths.length || this.disposed) return [];
+    return this.arriving(() => this.addFilesNow(paths, at));
+  }
+
+  private async addFilesNow(paths: readonly string[], at?: CanvasPoint): Promise<string[]> {
     const statuses = await this.fileStatus(paths);
+    // The page went while main answered: no card, so nothing to link either.
+    if (this.disposed) return [];
     const dir = this.dirValue;
     const entries = paths.map((path, index) => {
       const status = statuses[index];
@@ -628,8 +656,25 @@ export class CanvasCore {
     // folder would be linked file by file, and a path main could not stat is
     // left alone.
     const media = entries.filter((entry) => (entry.kind === "video" || entry.kind === "image" || entry.kind === "audio") && entry.status?.exists && !entry.status.cloud && !entry.status.directory);
-    this.link(media.map((entry) => entry.path), dir);
+    if (ids.length) this.link(media.map((entry) => entry.path), dir);
     return ids;
+  }
+
+  /**
+   * Runs a paste or drop that waits on main before it adds its cards, so
+   * saving() reports it and flush waits for it: leaving the page meanwhile
+   * would otherwise lose the cards it was about to add.
+   */
+  private arriving<T>(run: () => Promise<T>): Promise<T> {
+    const adding = run();
+    this.adds.add(adding);
+    this.notify();
+    const settled = () => {
+      this.adds.delete(adding);
+      this.notify();
+    };
+    adding.then(settled, settled);
+    return adding;
   }
 
   async addLink(url: string, at?: CanvasPoint): Promise<string | null> {
@@ -676,15 +721,21 @@ export class CanvasCore {
       this.blobUrls.add(path);
       return this.add([{ type: "file", path, kind: "image", name: "Pasted image", ...(at ?? placeNew(this.current, size)), ...size }], "Paste image")[0];
     }
-    if (!this.dirValue) await this.waitForDir();
-    const dir = this.dirValue;
-    const data = new Uint8Array(await image.arrayBuffer());
-    const { path } = await this.bridge.call(MAIN_CHANNELS.CANVAS_SAVE_IMAGE, { dir, data, ext: imageExtension(image.type) });
-    // Relative to the folder it was saved into: right even if that folder moved meanwhile.
-    const stored = relativizePath(path, dir);
-    const [id] = this.add([{ type: "file", path: stored, kind: "image", ...(at ?? placeNew(this.current, size)), ...size }], "Paste image");
-    this.link([path], dir);
-    return id;
+    const bridge = this.bridge;
+    return this.arriving(async () => {
+      if (!this.dirValue) await this.waitForDir();
+      const dir = this.dirValue;
+      const data = new Uint8Array(await image.arrayBuffer());
+      // Each wait is a chance for the page to have gone: nothing goes into a project whose canvas is not there to show it.
+      if (this.disposed) throw new Error(PASTE_CLOSED);
+      const { path } = await bridge.call(MAIN_CHANNELS.CANVAS_SAVE_IMAGE, { dir, data, ext: imageExtension(image.type) });
+      if (this.disposed) throw new Error(PASTE_CLOSED);
+      // Relative to the folder it was saved into: right even if that folder moved meanwhile.
+      const stored = relativizePath(path, dir);
+      const [id] = this.add([{ type: "file", path: stored, kind: "image", ...(at ?? placeNew(this.current, size)), ...size }], "Paste image");
+      if (id) this.link([path], dir);
+      return id;
+    });
   }
 
   /** One status per path, in order; none for any when main could not say. */
@@ -715,13 +766,18 @@ export class CanvasCore {
   // ---------------------------------------------------------------------------
   // The brief
 
-  saveBrief(text: string): Promise<void> {
+  /**
+   * Writes brief.md over `base`, the version the typing started from. Not
+   * the one brief() shows by the time Save is pressed: the watcher moves
+   * that to whatever an agent wrote meanwhile, which would then be written
+   * over unseen.
+   */
+  saveBrief(text: string, base: string | null = this.briefState.digest): Promise<void> {
     if (!this.bridge) {
       this.briefState = { text, digest: `memory-${++this.briefVersion}`, exists: true };
       this.notify();
       return Promise.resolve();
     }
-    const base = this.briefState.digest;
     this.briefSaves++;
     this.notify();
     const run = this.enqueue(async () => {
@@ -741,6 +797,28 @@ export class CanvasCore {
       this.briefSaves--;
       this.notify();
     });
+  }
+
+  /** Holds the Brief card's typing while its editor is open (CanvasSession.holdBriefDraft). */
+  holdBriefDraft(draft: CanvasBriefDraft): { changed(): void; release(): void } {
+    this.briefDraft = draft;
+    this.notify();
+    return {
+      changed: () => {
+        if (this.briefDraft === draft) this.notify();
+      },
+      release: () => {
+        if (this.briefDraft !== draft) return;
+        this.briefDraft = null;
+        this.notify();
+      },
+    };
+  }
+
+  /** Saves the Brief's typing, when there is any. */
+  private saveDraft(): Promise<void> {
+    const draft = this.briefDraft;
+    return draft?.owed() ? draft.save() : Promise.resolve();
   }
 
   /** `base` past the page's own writes since: a save queued behind another builds on it instead of conflicting with it. */
@@ -1004,17 +1082,23 @@ export class CanvasCore {
 
   /**
    * Saves now; resolves when everything changed before the call is on disk
-   * (a brief save in flight included). Fails at once while canvas.json
-   * cannot be read and changes are owed, so a quit or a turn is not held up.
+   * (a paste on its way, the Brief's typing and a brief save in flight
+   * included). Fails at once while canvas.json cannot be read and changes
+   * are owed, so a quit or a turn is not held up.
    */
   flush(): Promise<void> {
-    if (!this.bridge) return Promise.resolve();
+    if (this.adds.size) return Promise.allSettled([...this.adds]).then(() => this.flush());
+    const draft = this.saveDraft();
+    if (!this.bridge) return draft;
     this.settleGesture();
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.broken && this.dirty()) return Promise.reject(new Error(this.brokenMessage()));
+    if (this.broken && this.dirty()) {
+      const error = new Error(this.brokenMessage());
+      return draft.then(() => Promise.reject(error));
+    }
     const brief = this.briefSaves ? this.queue : Promise.resolve();
-    return Promise.all([this.dirty() ? this.save() : Promise.resolve(), brief]).then(() => {});
+    return Promise.all([draft, this.dirty() ? this.save() : Promise.resolve(), brief]).then(() => {});
   }
 
   /** The save barrier's Retry: reads a broken file again, then saves what is owed. */
@@ -1056,7 +1140,18 @@ export class CanvasCore {
     });
   }
 
-  /** Writes the canvas the page shows over a canvas.json that cannot be read (never over a newer format's). */
+  /**
+   * Whether Keep my canvas has a canvas to write over the broken file: one
+   * the page read, or changed (a restored journal counts). A page that
+   * could not read the file when it opened shows only the empty canvas it
+   * started as, and keeping that would wipe the file.
+   */
+  canKeepCanvas(): boolean {
+    const broken = this.broken;
+    return !!broken && !broken.newer && broken.digest !== undefined && (this.loaded || this.dirty());
+  }
+
+  /** Writes the canvas the page shows over a canvas.json that cannot be read (never over a newer format's, nor with nothing to keep). */
   overwriteDisk(): Promise<void> {
     if (!this.bridge) {
       this.status = { status: "ready" };
@@ -1068,6 +1163,7 @@ export class CanvasCore {
     if (broken.newer) return Promise.reject(new Error(`${broken.error} It is never written over.`));
     if (broken.digest === undefined) return Promise.reject(new Error(`${broken.error} Reload the file first.`));
     this.settleGesture();
+    if (!this.canKeepCanvas()) return Promise.reject(new Error(`${broken.error} The Canvas never read this file, so it has no canvas of yours to keep over it. Fix the file, then reload it.`));
     return this.enqueue(async () => {
       // Fixed meanwhile (the watcher merged it): nothing to write over.
       if (!this.broken || this.broken.digest !== broken.digest) return this.drain();
@@ -1155,4 +1251,106 @@ export class CanvasCore {
   private notify(): void {
     if (!this.disposed) this.options.notify?.();
   }
+}
+
+// ---------------------------------------------------------------------------
+// The Brief card's typing
+
+/** What the Brief card is told about its typing while it is open and as it closes. */
+export type BriefDraftEvents = {
+  /** brief.md moved on under the typing: `text`, the user's, was not saved. `open` is whether it is still in the editor. */
+  onConflict(text: string, open: boolean): void;
+  /** Saving `text` failed some other way; while `open`, it is tried again with the next save. */
+  onError(error: unknown, text: string, open: boolean): void;
+};
+
+/** The Brief card's editor, as it hands its typing to the session (openBriefDraft). */
+export type BriefDraft = {
+  /** Save and ⌘Enter: writes the typing; true once it is on disk (or there was nothing to write). */
+  save(): Promise<boolean>;
+  /** Blur: writes the typing when there is some, unless brief.md already moved on under it. */
+  commit(): Promise<void>;
+  /** Called on every input, so the session knows when there is typing to save. */
+  input(): void;
+  /** Cancel and Escape: the typing is dropped. */
+  cancel(): void;
+  /** The editor went any other way (a press on the canvas, another note, the page leaving): the typing is written. */
+  close(): void;
+};
+
+/**
+ * The Brief card's typing from the moment its editor opens, kept the way a
+ * note's is: Save writes it, and so do blur and the editor closing any way
+ * but Cancel; the session holds it meanwhile, so leaving the page waits for
+ * it. Every write is over the version the typing started from, so a
+ * brief.md an agent wrote meanwhile makes it a conflict, never an
+ * overwrite: the text stays in the editor and the card says so. `read`
+ * gives the editor's text.
+ */
+export function openBriefDraft(session: Pick<CanvasSession, "brief" | "saveBrief" | "holdBriefDraft">, read: () => string, events: BriefDraftEvents): BriefDraft {
+  const shown = session.brief();
+  const base = shown.digest;
+  /** The text on disk from this typing: at first, what it started from. */
+  let saved = shown.text ?? "";
+  let conflict = false;
+  let closed = false;
+  // Writes go one at a time, so a blur just before Save does not write twice.
+  let chain: Promise<boolean> = Promise.resolve(true);
+
+  // Once brief.md moved on, writing again could only conflict again: the
+  // card has said so, and only an explicit Save tries.
+  const owed = () => !closed && !conflict && read() !== saved;
+  const hold = session.holdBriefDraft?.({ owed, save: () => commit() });
+  let wasOwed = false;
+  const changed = () => {
+    if (owed() === wasOwed) return;
+    wasOwed = !wasOwed;
+    hold?.changed();
+  };
+
+  const writeNow = async (): Promise<boolean> => {
+    const text = read();
+    if (text === saved) return true;
+    try {
+      await session.saveBrief(text, base);
+      saved = text;
+      conflict = false;
+      return true;
+    } catch (error) {
+      if (error instanceof CanvasBriefConflict) {
+        conflict = true;
+        events.onConflict(text, !closed);
+      } else events.onError(error, text, !closed);
+      return false;
+    } finally {
+      changed();
+    }
+  };
+  const write = (step: () => Promise<boolean> = writeNow): Promise<boolean> => (chain = chain.then(step, step));
+
+  const commit = (): Promise<void> => (owed() ? write().then(() => {}) : Promise.resolve());
+
+  return {
+    save: () => (closed ? Promise.resolve(false) : write()),
+    commit,
+    input: changed,
+    cancel: () => {
+      closed = true;
+      hold?.release();
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      hold?.release();
+      void write(async () => {
+        if (read() === saved) return true;
+        // Gone with the editor unless the card hands it back.
+        if (conflict) {
+          events.onConflict(read(), false);
+          return false;
+        }
+        return writeNow();
+      });
+    },
+  };
 }

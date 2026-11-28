@@ -54,6 +54,7 @@ vi.mock("./canvas-import", () => ({ canvasImports: { enqueue: async () => ({ lin
 vi.mock("somoto", () => ({ toast: { error: () => {} } }));
 
 const { createCanvasSession } = await import("./canvas-session");
+const { openBriefDraft } = await import("./canvas-session-data");
 const { cameraKey, createCanvasView, CANVAS_ZOOM_MAX } = await import("./canvas-view");
 
 import type { CanvasFile, CanvasItem } from "@diffusionstudio/dapi";
@@ -229,6 +230,26 @@ describe("CanvasSession (in memory)", () => {
     await s.saveBrief("# Nike ad\n");
     expect(s.brief()).toMatchObject({ text: "# Nike ad\n", exists: true });
   });
+
+  it("holds the Brief's typing: saving() follows it as it changes, the Saving… hint does not, and a flush saves it", async () => {
+    const s = session();
+    let text = "";
+    const draft = openBriefDraft(s, () => text, { onConflict: () => {}, onError: () => {} });
+    const saving: boolean[] = [];
+    const writing: boolean[] = [];
+    createRoot((dispose) => {
+      roots.push(dispose);
+      createEffect(() => saving.push(s.saving()));
+      createEffect(() => writing.push(s.writing!()));
+    });
+    text = "# Hook\n";
+    draft.input();
+    expect(saving).toEqual([false, true]);
+    await s.flush();
+    expect(s.brief()).toMatchObject({ text: "# Hook\n" });
+    expect(saving).toEqual([false, true, false]);
+    expect(writing).toEqual([false]);
+  });
 });
 
 const sha = (text: string) => createHash("sha1").update(text).digest("hex");
@@ -337,6 +358,21 @@ describe("CanvasSession on disk", () => {
     ]);
     expect(app.watchers.get("/p/Draft")?.size).toBe(0);
     expect(app.watchers.get("/Films/Nike")?.size).toBe(1);
+  });
+
+  it("offers Keep my canvas only with a canvas to keep", async () => {
+    const main = fakeMain();
+    main.files.set("/p/Nike", "{");
+    const { session: s } = onDisk(main, () => "/p/Nike");
+    const offered: boolean[] = [];
+    createRoot((dispose) => {
+      roots.push(dispose);
+      createEffect(() => offered.push(s.canKeepCanvas!()));
+    });
+    await settle();
+    expect(s.state().status).toBe("broken");
+    s.add([{ type: "note", text: "mine", x: 0, y: 0, w: 240, h: 180 }], "Add note");
+    expect(offered).toEqual([false, true]);
   });
 
   it("writes what is owed when its owner goes, then leaves the barrier", async () => {

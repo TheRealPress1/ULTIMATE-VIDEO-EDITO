@@ -95,6 +95,21 @@ describe("canvas thumbnail cache", () => {
     expect(cache.size()).toBe(2);
   });
 
+  it("never revokes the preview it is handing out, running over its cap while every other one is held", async () => {
+    const { cache, live } = harness({ capacity: 3 });
+    const releases: (() => void)[] = [];
+    for (const path of ["/1", "/2", "/3"]) releases.push(cache.hold((await cache.load({ path }, 128))!));
+    const fourth = (await cache.load({ path: "/4" }, 128))!;
+    expect(live.has(fourth)).toBe(true);
+    expect(cache.best({ path: "/4" }, 128)).toEqual({ url: fourth, width: 128 });
+    expect(cache.size()).toBe(4);
+    // Held now, as a card does once load answers; letting go of another brings it back to the cap.
+    releases.push(cache.hold(fourth));
+    releases[0]!();
+    expect(cache.size()).toBe(3);
+    expect(live.has(fourth)).toBe(true);
+  });
+
   it("forgets a source on invalidate, revoking a held preview only when let go", async () => {
     const { cache, live, requests } = harness();
     const url = (await cache.load({ path: "/a.mov" }, 300))!;

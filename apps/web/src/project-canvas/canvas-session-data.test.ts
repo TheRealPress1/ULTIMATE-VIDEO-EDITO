@@ -26,6 +26,7 @@ import {
   isCanvasFile,
   isNewerCanvas,
   linkPreviewFields,
+  openBriefDraft,
   withChanges,
 } from "./canvas-session-data";
 
@@ -484,10 +485,34 @@ describe("a canvas.json that cannot be read", () => {
 
     main.outside(CANVAS_FILE, "{ oops again");
     await settle();
+    // The page read the file before it broke: its canvas is the last good one, so it can be kept.
+    expect(core.canKeepCanvas()).toBe(true);
     core.update("fixed", { color: "blue" }, "Color");
     await core.overwriteDisk();
     expect(core.state()).toEqual({ status: "ready" });
     expect(main.disk()!.items).toEqual([note("a"), note("fixed", { color: "blue" })]);
+  });
+
+  it("never writes the empty canvas over a file it could not read when it opened", async () => {
+    const main = fakeMain();
+    // A hand edit left a trailing comma in a canvas full of work.
+    const unreadable = `{"version": 1, "items": [${JSON.stringify(note("a"))}, ${JSON.stringify(note("b"))},]}`;
+    main.files.set(`${DIR}/${CANVAS_FILE}`, unreadable);
+    const core = open(main, { saveDelay: 60_000 });
+    await settle();
+    expect(core.state().status).toBe("broken");
+    expect(core.view().items).toEqual([]);
+    expect(core.canKeepCanvas()).toBe(false);
+    await expect(core.overwriteDisk()).rejects.toThrow("never read this file");
+    await settle();
+    expect(main.files.get(`${DIR}/${CANVAS_FILE}`)).toBe(unreadable);
+    expect(main.writes).toEqual([]);
+
+    // Once the user made something of their own, it is theirs to keep over the file.
+    core.add([{ id: "mine", type: "note", text: "mine", x: 0, y: 0, w: 240, h: 180 }], "Add note");
+    expect(core.canKeepCanvas()).toBe(true);
+    await core.overwriteDisk();
+    expect(main.disk()!.items.map((item) => item.id)).toEqual(["mine"]);
   });
 
   it("never writes over a newer format's file", async () => {
@@ -498,6 +523,7 @@ describe("a canvas.json that cannot be read", () => {
     await settle();
     expect(core.state()).toMatchObject({ status: "broken", error: expect.stringContaining("newer") });
     core.add([{ type: "note", text: "x", x: 0, y: 0, w: 240, h: 180 }], "Add note");
+    expect(core.canKeepCanvas()).toBe(false);
     await expect(core.overwriteDisk()).rejects.toThrow("never written over");
     expect(main.files.get(`${DIR}/${CANVAS_FILE}`)).toBe(newer);
   });
@@ -509,6 +535,7 @@ describe("a canvas.json that cannot be read", () => {
     const core = open(main);
     await settle();
     expect(core.state()).toMatchObject({ status: "broken", error: expect.stringContaining("not a Blackout project") });
+    expect(core.canKeepCanvas()).toBe(false);
     await expect(core.overwriteDisk()).rejects.toThrow("Reload the file first");
     main.hooks.readError = undefined;
     await core.reloadFromDisk();
@@ -711,6 +738,71 @@ describe("adding files, links and images", () => {
     expect(await core.addLink("https://user:pw@example.com/")).toBeNull();
   });
 
+  it("holds leaving while a paste is on its way, so its card is saved before the page goes", async () => {
+    const main = fakeMain();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const call = (async (channel: string, data: never) => {
+      if (channel === MAIN_CHANNELS.CANVAS_SAVE_IMAGE) await gate;
+      return main.bridge.call(channel as never, data);
+    }) as CanvasBridge["call"];
+    const core = open(main, { bridge: { call }, saveDelay: 60_000 });
+    await settle();
+    const adding = core.addImage(new Blob([new Uint8Array([1, 2])], { type: "image/png" }));
+    expect(core.saving()).toBe(true);
+    let flushed = false;
+    const flush = core.flush().then(() => void (flushed = true));
+    await settle();
+    expect(flushed).toBe(false);
+    release();
+    await flush;
+    expect(main.disk()!.items).toMatchObject([{ type: "file", kind: "image" }]);
+    expect(await adding).toBe(main.disk()!.items[0].id);
+    expect(core.saving()).toBe(false);
+  });
+
+  it("adds and links nothing for a paste or drop that finishes after the page went", async () => {
+    const main = fakeMain();
+    let answer!: (statuses: CanvasFileStatus[]) => void;
+    main.hooks.status = () => new Promise((resolve) => (answer = resolve));
+    const core = open(main);
+    await settle();
+    const dropping = core.addFiles(["/Volumes/Card/a.mov"]);
+    expect(core.saving()).toBe(true);
+    await settle();
+    core.dispose();
+    answer([{ path: "/Volumes/Card/a.mov", exists: true, cloud: false }]);
+    expect(await dropping).toEqual([]);
+
+    let bytes!: (data: ArrayBuffer) => void;
+    const picture = { type: "image/png", arrayBuffer: () => new Promise<ArrayBuffer>((resolve) => (bytes = resolve)) } as Blob;
+    const late = open(main);
+    await settle();
+    const pasting = late.addImage(picture);
+    late.dispose();
+    bytes(new Uint8Array([1]).buffer);
+    await expect(pasting).rejects.toThrow("closed before the picture was added");
+    expect(main.calls).not.toContain(MAIN_CHANNELS.CANVAS_SAVE_IMAGE);
+
+    // Gone while main saved the picture: it stays in canvas-files/, with no card and no library entry.
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => (saved = resolve));
+    const call = (async (channel: string, data: never) => {
+      if (channel === MAIN_CHANNELS.CANVAS_SAVE_IMAGE) await saving;
+      return main.bridge.call(channel as never, data);
+    }) as CanvasBridge["call"];
+    const slow = open(main, { bridge: { call } });
+    await settle();
+    const saveAndGo = slow.addImage(new Blob([new Uint8Array([1])], { type: "image/png" }));
+    await settle();
+    slow.dispose();
+    saved();
+    await expect(saveAndGo).rejects.toThrow("closed before the picture was added");
+    expect(slow.view().items).toEqual([]);
+    expect([...core.queued, ...late.queued, ...slow.queued]).toEqual([]);
+    expect(main.writes).toEqual([]);
+  });
+
   it("saves a pasted image into the project and adds a card with its project path", async () => {
     const main = fakeMain();
     const core = open(main);
@@ -742,6 +834,120 @@ describe("the brief", () => {
     await expect(core.saveBrief("# mine\n")).rejects.toBeInstanceOf(CanvasBriefConflict);
     expect(core.brief()).toMatchObject({ text: "# agent\n" });
     expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# agent\n");
+  });
+
+  it("writes over the version the typing started from: a brief.md the watcher brought in meanwhile is kept", async () => {
+    const main = fakeMain();
+    main.files.set(`${DIR}/${BRIEF_FILE}`, "# v1\n");
+    const core = open(main);
+    await settle();
+    const events = { onConflict: vi.fn(), onError: vi.fn() };
+    let text = core.brief().text!;
+    const draft = openBriefDraft(core, () => text, events);
+    text = "# mine\n";
+    draft.input();
+    // The agent writes its script with its own file tools while the user types.
+    main.outside(BRIEF_FILE, "# agent script\n");
+    await settle();
+    expect(core.brief()).toMatchObject({ text: "# agent script\n" });
+
+    expect(await draft.save()).toBe(false);
+    expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# agent script\n");
+    expect(events.onConflict).toHaveBeenCalledWith("# mine\n", true);
+    // Nothing keeps trying behind the user's back, and closing hands the text back once more.
+    expect(core.saving()).toBe(false);
+    draft.close();
+    await settle();
+    expect(events.onConflict).toHaveBeenLastCalledWith("# mine\n", false);
+    expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# agent script\n");
+    expect(events.onError).not.toHaveBeenCalled();
+
+    // The same through saveBrief itself, with the digest the typing started from.
+    const base = core.brief().digest;
+    main.outside(BRIEF_FILE, "# agent again\n");
+    await settle();
+    await expect(core.saveBrief("# mine\n", base)).rejects.toBeInstanceOf(CanvasBriefConflict);
+    expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# agent again\n");
+  });
+
+  it("keeps the typing however the editor ends but Cancel, the way a note does", async () => {
+    const main = fakeMain();
+    main.files.set(`${DIR}/${BRIEF_FILE}`, "# v1\n");
+    const core = open(main);
+    await settle();
+    const events = { onConflict: vi.fn(), onError: vi.fn() };
+    const onDisk = () => main.files.get(`${DIR}/${BRIEF_FILE}`);
+    let text = "";
+    const edit = () => {
+      text = core.brief().text ?? "";
+      return openBriefDraft(core, () => text, events);
+    };
+    const type = (draft: ReturnType<typeof edit>, next: string) => {
+      text = next;
+      draft.input();
+    };
+
+    // A press on the empty canvas, another note, the page leaving: the editor just closes.
+    let draft = edit();
+    type(draft, "# typed\n");
+    draft.close();
+    await settle();
+    expect(onDisk()).toBe("# typed\n");
+
+    // Cancel and Escape drop it.
+    draft = edit();
+    type(draft, "# dropped\n");
+    draft.cancel();
+    draft.close();
+    await settle();
+    expect(onDisk()).toBe("# typed\n");
+
+    // Blur writes it and the editor stays open; Save then builds on that write.
+    draft = edit();
+    type(draft, "# blurred\n");
+    await draft.commit();
+    expect(onDisk()).toBe("# blurred\n");
+    type(draft, "# saved\n");
+    expect(await draft.save()).toBe(true);
+    expect(onDisk()).toBe("# saved\n");
+    draft.close();
+    await settle();
+    expect(main.writes.filter((write) => write.path.endsWith(BRIEF_FILE)).map((write) => write.text)).toEqual(["# typed\n", "# blurred\n", "# saved\n"]);
+    expect(events.onConflict).not.toHaveBeenCalled();
+    expect(events.onError).not.toHaveBeenCalled();
+  });
+
+  it("holds the typing so leaving waits for it: saving() reports it and a flush writes it", async () => {
+    const main = fakeMain();
+    main.files.set(`${DIR}/${BRIEF_FILE}`, "# v1\n");
+    const notify = vi.fn();
+    const core = open(main, { notify });
+    await settle();
+    let text = core.brief().text!;
+    const draft = openBriefDraft(core, () => text, { onConflict: vi.fn(), onError: vi.fn() });
+    expect(core.saving()).toBe(false);
+    notify.mockClear();
+    text = "# typed\n";
+    draft.input();
+    expect(notify).toHaveBeenCalledTimes(1);
+    draft.input();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(core.saving()).toBe(true);
+    // Not "Saving…" while someone types, and not in the project's save state either.
+    expect(core.writesPending()).toBe(false);
+    const [{ participant }] = core.participants;
+    expect(participant.state().status).toBe("saved");
+
+    // The project's barrier: quitting, a turn sent to an agent.
+    await participant.flush();
+    expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# typed\n");
+    expect(core.saving()).toBe(false);
+    // The page leaving.
+    text = "# more\n";
+    draft.input();
+    await core.flush();
+    expect(main.files.get(`${DIR}/${BRIEF_FILE}`)).toBe("# more\n");
+    expect(core.saving()).toBe(false);
   });
 
   it("never creates an empty brief.md", async () => {

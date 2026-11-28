@@ -195,16 +195,13 @@ function parsed(read: CanvasFileRead): { canvas: CanvasFile; warnings: string[] 
   );
 }
 
-/** The project canvas_read reads: the one asked for, or the one the app has open. */
-function readableProject(given: string | undefined, ctx: MainContext): string {
-  if (given === undefined) {
-    const open = ctx.project?.() ?? null;
-    if (!open) {
-      throw new DapiError("no-project", "No project is open in Blackout, so there is no Canvas to read. Pass `project` (a project folder), or ask the user to open one.");
-    }
-    return resolve(open);
-  }
-  if (!isAbsolute(given)) throw new DapiError("invalid-input", `project: "${given}" is not an absolute folder path.`);
+/**
+ * The project canvas_read reads: always the one named. The project open in
+ * the app is whichever the user went to last, which may not be the one the
+ * calling chat works in (the server cannot tell which chat calls).
+ */
+function readableProject(given: string): string {
+  if (!isAbsolute(given)) throw new DapiError("invalid-input", `project: "${given}" is not an absolute folder path; pass the folder this chat works in.`);
   return resolve(given);
 }
 
@@ -263,7 +260,7 @@ async function previews(tools: CanvasToolDeps, urls: readonly string[], signal: 
 
 export const canvasRead: MainHandler<"canvas_read"> = async (args, ctx) => {
   const tools = deps(ctx);
-  const project = readableProject(args.project, ctx);
+  const project = readableProject(args.project);
   const read = await readCanvasFile(tools, project);
   const { canvas, warnings } = parsed(read);
 

@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// What an agent turn on the planning Canvas changes is the project's
-// brief.md and canvas.json; Undo takes back exactly those, and leaves alone
-// whatever the user did elsewhere since.
+// An agent turn's Undo covers the project's brief.md, as best it can, and
+// never canvas.json: the user keeps working on the Canvas while the agent
+// runs, and the Canvas undoes the agent's changes there itself (⌘Z).
 
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -26,6 +27,9 @@ beforeEach(async () => {
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const text = (path: string) => readFile(join(project, path), "utf8");
+const checkpointPath = () => join(dir, "data", "source-checkpoints", `${createHash("sha256").update("project").digest("hex")}.json`);
+const fileData = (content: string) => ({ data: Buffer.from(content).toString("base64"), mode: 0o644 });
+const OVERSIZED = "x".repeat(2 * 1024 * 1024 + 1);
 
 /** A turn that writes `files` (path → text). */
 async function turn(files: Record<string, string>) {
@@ -71,22 +75,75 @@ describe("canvas turns", () => {
     expect(await text("index.tsx")).toContain("Mine");
   });
 
-  it("points to the Canvas's own undo when the user changed canvas.json after the agent did", async () => {
-    const checkpoint = await turn({ "canvas.json": '{ "version": 1, "items": [{ "id": "n_agent", "by": "agent" }] }\n' });
-    await writeFile(join(project, "canvas.json"), '{ "version": 1, "items": [{ "id": "n_agent", "by": "agent" }, { "id": "n_mine" }] }\n');
-    await expect(store.restore("project", checkpoint.id, project, "undo")).rejects.toThrow(
-      "The Canvas has changed since this agent edit, so Undo was left untouched to preserve your newer edits. Undo the agent's canvas changes with ⌘Z on the Canvas.",
-    );
+  it("never takes back the user's Canvas edits made while the agent worked", async () => {
+    const checkpoint = (await store.begin("project", project, "Find the strongest moments"))!;
+    // The page saves the user's notes mid-turn; the agent's canvas_edit lands in the same file.
+    await writeFile(join(project, "canvas.json"), '{ "version": 1, "items": [{ "id": "n_mine" }, { "id": "s_agent", "by": "agent" }] }\n');
+    await writeFile(join(project, "index.tsx"), "export default <scene><text>Agent</text></scene>;\n");
+    await store.finish(checkpoint);
+    expect((await store.review("project"))?.changes.map((change) => change.path)).toEqual(["index.tsx"]);
+    await store.restore("project", checkpoint.id, project, "undo");
+    expect(await text("index.tsx")).toBe("export default <scene />;\n");
     expect(await text("canvas.json")).toContain("n_mine");
   });
 
-  it("names both when the composition and the Canvas changed since", async () => {
-    const checkpoint = await turn({ "canvas.json": '{ "version": 1, "items": [{ "id": "a" }] }\n', "index.tsx": "agent" });
-    await writeFile(join(project, "canvas.json"), '{ "version": 1, "items": [{ "id": "b" }] }\n');
-    await writeFile(join(project, "index.tsx"), "mine");
-    await expect(store.restore("project", checkpoint.id, project, "undo")).rejects.toThrow(
-      /^The composition has changed since this agent edit\. Undo was left untouched to preserve your newer edits\. Undo the agent's canvas changes with ⌘Z on the Canvas\.$/,
-    );
-    expect(await text("index.tsx")).toBe("mine");
+  it("keeps the last real Undo through a question asked while the user arranged the Canvas", async () => {
+    const edit = await turn({ "index.tsx": "agent" });
+    await turn({ "canvas.json": '{ "version": 1, "items": [{ "id": "n_moved", "x": 400 }] }\n' });
+    expect((await store.review("project"))?.id).toBe(edit.id);
+    await store.restore("project", edit.id, project, "undo");
+    expect(await text("index.tsx")).toBe("export default <scene />;\n");
+    expect(await text("canvas.json")).toContain("n_moved");
+  });
+
+  it("leaves a large canvas.json out instead of refusing the turn", async () => {
+    await writeFile(join(project, "canvas.json"), OVERSIZED);
+    const checkpoint = await turn({ "index.tsx": "agent" });
+    await store.restore("project", checkpoint.id, project, "undo");
+    expect(await text("index.tsx")).toBe("export default <scene />;\n");
+  });
+
+  it("ignores canvas.json in a checkpoint saved before it was left out", async () => {
+    await writeFile(join(project, "canvas.json"), '{ "version": 1, "items": [{ "id": "n_later" }] }\n');
+    const id = "older";
+    await mkdir(join(dir, "data", "source-checkpoints"), { recursive: true });
+    await writeFile(checkpointPath(), JSON.stringify({
+      id, projectId: "project", cwd: project, prompt: "Older turn", createdAt: 1, undone: false,
+      before: { "index.tsx": fileData("before"), "canvas.json": fileData('{ "version": 1, "items": [] }\n') },
+      after: { "index.tsx": fileData("export default <scene />;\n"), "canvas.json": fileData('{ "version": 1, "items": [{ "id": "n_agent" }] }\n') },
+    }));
+    expect((await store.review("project"))?.changes.map((change) => change.path)).toEqual(["index.tsx"]);
+    await store.restore("project", id, project, "undo");
+    expect(await text("index.tsx")).toBe("before");
+    expect(await text("canvas.json")).toContain("n_later");
+  });
+
+  it("works around a linked brief.md, leaving it out of Undo", async () => {
+    await writeFile(join(dir, "notes-app-script.md"), "## Script\n");
+    await symlink(join(dir, "notes-app-script.md"), join(project, "brief.md"));
+    const checkpoint = await turn({ "index.tsx": "agent" });
+    expect((await store.review("project"))?.changes.map((change) => change.path)).toEqual(["index.tsx"]);
+    await store.restore("project", checkpoint.id, project, "undo");
+    expect(await text("index.tsx")).toBe("export default <scene />;\n");
+    expect(await text("brief.md")).toBe("## Script\n");
+  });
+
+  it("keeps an oversized brief out of both sides, so Undo never deletes the one the agent trimmed", async () => {
+    await writeFile(join(project, "brief.md"), OVERSIZED);
+    const checkpoint = await turn({ "brief.md": "## Script\n1. Trimmed.\n", "index.tsx": "agent" });
+    expect((await store.review("project"))?.changes.map((change) => change.path)).toEqual(["index.tsx"]);
+    await store.restore("project", checkpoint.id, project, "undo");
+    expect(await text("brief.md")).toBe("## Script\n1. Trimmed.\n");
+  });
+
+  it("keeps it out after a restart too, when the turn's end is recovered", async () => {
+    await writeFile(join(project, "brief.md"), OVERSIZED);
+    const interrupted = (await store.begin("project", project, "Interrupted"))!;
+    await writeFile(join(project, "brief.md"), "## Script\n1. Trimmed.\n");
+    await writeFile(join(project, "index.tsx"), "agent");
+    store = new CheckpointStore(join(dir, "data"));
+    await store.recover("project", project);
+    expect(await store.review("project")).toMatchObject({ id: interrupted.id, recovered: true, changes: [expect.objectContaining({ path: "index.tsx" })] });
+    expect((await store.review("project"))?.changes).toHaveLength(1);
   });
 });

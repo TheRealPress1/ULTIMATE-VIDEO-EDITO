@@ -59,11 +59,14 @@ export function createThumbnailCache(deps: ThumbnailCacheDeps) {
     entries.set(key, entry);
   };
 
-  const evict = () => {
+  // `keep` is the preview load is handing to a card: not held yet, but
+  // revoking it would give the card a dead URL. With every other one held,
+  // the cache runs over its cap until a card lets one go.
+  const evict = (keep?: string) => {
     if (entries.size <= capacity) return;
     for (const [key, entry] of entries) {
       if (entries.size <= capacity) break;
-      if (entry.holds > 0) continue;
+      if (entry.holds > 0 || key === keep) continue;
       entries.delete(key);
       if (entry.url) deps.revokeUrl(entry.url);
     }
@@ -104,7 +107,7 @@ export function createThumbnailCache(deps: ThumbnailCacheDeps) {
           if (started !== stamp(subject)) return null;
           const url = thumbnail && thumbnail.data.byteLength ? deps.createUrl(new Blob([thumbnail.data as BlobPart], { type: thumbnail.mime })) : null;
           use(key, { source: subject, width, url, holds: 0 });
-          evict();
+          evict(key);
           return url;
         });
       inFlight.set(key, promise);

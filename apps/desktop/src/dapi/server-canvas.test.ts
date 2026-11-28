@@ -59,7 +59,7 @@ describe("canvas tools in the server", () => {
     const preview = vi.fn(async () => ({ title: "A page" }));
     const services = { files: { read: vi.fn(), write: vi.fn() }, linkPreviews: { preview }, mayRead: vi.fn(async () => true) } as unknown as CanvasServices;
     const client = await connect(() => services);
-    await client.callTool({ name: "canvas_read", arguments: {} });
+    await client.callTool({ name: "canvas_read", arguments: { project } });
     const ctx = lastContext();
     expect(ctx.canvas?.files).toBe(services.files);
     expect(ctx.canvas?.mayRead).toBe(services.mayRead);
@@ -71,7 +71,7 @@ describe("canvas tools in the server", () => {
 
   it("give none before main has set the Canvas up, so the tools say so instead of failing oddly", async () => {
     const client = await connect(() => { throw new Error("The canvas isn't set up yet."); });
-    await client.callTool({ name: "canvas_read", arguments: {} });
+    await client.callTool({ name: "canvas_read", arguments: { project } });
     expect(lastContext().canvas).toBeUndefined();
   });
 });

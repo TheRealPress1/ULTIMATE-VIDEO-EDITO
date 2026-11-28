@@ -247,7 +247,7 @@ export function chatInstructions(cwd: string, custom?: string, harness?: Harness
     `You are running in Blackout's chat panel, beside the project at \`${cwd}\`. ` +
     `The user may be on the project's planning Canvas or in the editor (the Edit or Board workspace): the <${TURN_CONTEXT_TAG}> note Blackout adds after a message says which, and what they have selected; it comes from the app, not from the user. ` +
     "The `cutroom` MCP tools act on the project live; in the editor, use `capture`/`check` to verify edits. " +
-    "The project has a planning Canvas (`canvas.json`, not the stage or the Board) that the user fills with footage, references, web links and notes: read it with `canvas_read` and change it only with `canvas_edit` (the `canvas` skill is the workflow). " +
+    "The project has a planning Canvas (`canvas.json`, not the stage or the Board) that the user fills with footage, references, web links and notes: read it with `canvas_read` and change it only with `canvas_edit` (the `uve-canvas` skill is the workflow). " +
     "Editor tools need the editor, so on the Canvas ask the user before calling `open`, which takes them there. " +
     "For substantial editing, call `skills` to select and read the relevant UVE workflows; load only the guides needed. " +
     "Read `editing_style` for user-approved preferences; the current brief takes precedence. " +
@@ -286,14 +286,23 @@ export function withRefreshedInstructions(instructions: string, message: string)
 /** The tag around a turn's context in the text a harness gets. */
 export const TURN_CONTEXT_TAG = "blackout-context";
 
+/** The tag in any spelling a reader could take for it: attributes, odd spacing, no closing bracket. */
+const TURN_CONTEXT_TAG_PATTERN = new RegExp(`<\\s*/?\\s*${TURN_CONTEXT_TAG}\\b[^>\\n]*>?`, "gi");
+
 /**
  * The text a harness gets with a turn's context after it: where the user is
  * and what they have selected, from the app (see "turn.send"). A tag inside
- * the context is taken out, so a file or note name in it cannot end the
+ * the context is taken out, until none is left (taking one out can join the
+ * text around it into another), so a file or note name in it cannot end the
  * note early and pass for the user's own words.
  */
 export function withTurnContext(text: string, context: string | undefined): string {
-  const note = context?.replace(new RegExp(`</?\\s*${TURN_CONTEXT_TAG}\\s*>`, "gi"), "").trim();
+  let note = context ?? "";
+  for (let previous = ""; note !== previous; ) {
+    previous = note;
+    note = note.replace(TURN_CONTEXT_TAG_PATTERN, "");
+  }
+  note = note.trim();
   if (!note) return text;
   return `${text}\n\n<${TURN_CONTEXT_TAG}>\n${note}\n</${TURN_CONTEXT_TAG}>`;
 }

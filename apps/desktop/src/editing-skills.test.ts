@@ -34,12 +34,12 @@ describe("shared UVE skill library", () => {
     for (const id of ["uve-scripting", "uve-clean-edit"]) {
       expect(listed.skills.find((skill) => skill.id === id), id).toMatchObject({ path: `skills/${id}/SKILL.md`, category: "editing", version: "1.7.0", requires: [] });
     }
-    expect(listed.skills.slice(0, 5).map((skill) => skill.id)).toEqual(["editor", "watch", "canvas", "uve-scripting", "uve-clean-edit"]);
+    expect(listed.skills.slice(0, 5).map((skill) => skill.id)).toEqual(["editor", "watch", "uve-canvas", "uve-scripting", "uve-clean-edit"]);
   });
 
   it("lists every skill's supporting files and serves each one exactly", async () => {
     const listed = await readEditingSkills(repoDocs, { action: "list" });
-    for (const id of ["editor", "watch", "canvas"]) expect(listed.skills.find((skill) => skill.id === id)?.files, id).toEqual([]);
+    for (const id of ["editor", "watch", "uve-canvas"]) expect(listed.skills.find((skill) => skill.id === id)?.files, id).toEqual([]);
     expect(listed.skills.find((skill) => skill.id === "earshot-real-sound")?.files).toEqual(["references/licences.md", "references/sound-design.md"]);
     let served = 0;
     for (const skill of listed.skills) {
@@ -63,11 +63,17 @@ describe("shared UVE skill library", () => {
 
   it("lists the base guides and the web media workflow with the same frontmatter as other skills", async () => {
     const listed = await readEditingSkills(repoDocs, { action: "list" });
-    expect(listed.skills.slice(0, 3).map((skill) => [skill.id, skill.path])).toEqual([["editor", "skills/editor.md"], ["watch", "skills/watch.md"], ["canvas", "skills/canvas.md"]]);
+    expect(listed.skills.slice(0, 3).map((skill) => [skill.id, skill.path])).toEqual([["editor", "skills/editor.md"], ["watch", "skills/watch.md"], ["uve-canvas", "skills/uve-canvas/SKILL.md"]]);
     expect(listed.skills.find((skill) => skill.id === "uve-web-media")).toMatchObject({ path: "skills/uve-web-media/SKILL.md", category: "editing", available: true });
     for (const skill of EDITING_SKILLS.filter((entry) => entry.path.endsWith("/SKILL.md"))) {
       const content = await readFile(join(repoDocs, skill.path), "utf8");
       expect(content.startsWith(`---\nname: ${skill.id}\n`), skill.id).toBe(true);
+    }
+    // The skills tool and its page name the guides an agent starts from, the Canvas's among them.
+    const page = await readFile(join(repoDocs, "reference/tools/skills.md"), "utf8");
+    for (const [id, path] of [["editor", "skills/editor.md"], ["watch", "skills/watch.md"], ["uve-canvas", "skills/uve-canvas/SKILL.md"]]) {
+      expect(toolByName("skills").description, id).toContain(`\`${id}\``);
+      expect(page, id).toContain(`\`${id}\` (\`${path}\``);
     }
     const web = await readFile(join(repoDocs, "skills/uve-web-media/SKILL.md"), "utf8");
     expect(web.trimEnd().split("\n").length).toBeLessThanOrEqual(24);
@@ -137,7 +143,7 @@ describe("shared UVE skill library", () => {
     const platforms = properties("media_search").platform?.enum ?? [];
     // earshot's own result fields and bank categories, which the skills quote but no tool takes as input.
     const earshot = ["rms_dbfs", "p_real", "p_vs_alts", "offset_ms", "pitch_off", "ui_pop", "whoosh_fast", "pro_impact", "cut_hit", "reverse_swell"];
-    const ids = ["editor", "watch", "canvas", "uve-music", "uve-sfx", "uve-final-review", "uve-audio-finishing", "earshot-listening", "earshot-real-sound"];
+    const ids = ["editor", "watch", "uve-canvas", "uve-music", "uve-sfx", "uve-final-review", "uve-audio-finishing", "earshot-listening", "earshot-real-sound"];
     const canvasActions: readonly string[] = CANVAS_EDIT_ACTIONS;
     for (const id of ids) {
       const content = await readFile(join(repoDocs, EDITING_SKILLS.find((skill) => skill.id === id)!.path), "utf8");
@@ -231,7 +237,7 @@ describe("shared UVE skill library", () => {
     ]) {
       await expect(readEditingSkills(repoDocs, { action: "read", id }), id).rejects.toMatchObject({ code: "invalid-input" });
     }
-    await expect(readEditingSkills(repoDocs, { action: "read", id: "skills/missing.md" })).rejects.toThrow(/editor, watch, canvas, uve-scripting, uve-clean-edit, uve-story-selection.*uve-web-media/);
+    await expect(readEditingSkills(repoDocs, { action: "read", id: "skills/missing.md" })).rejects.toThrow(/editor, watch, uve-canvas, uve-scripting, uve-clean-edit, uve-story-selection.*uve-web-media/);
     await expect(readEditingSkills(repoDocs, { action: "read" })).rejects.toMatchObject({ code: "invalid-input" });
   });
 
@@ -361,6 +367,12 @@ describe("shared UVE skill library", () => {
     for (const id of ["linked-skill", "uve-fake", "old-skill", "ledger.json", "Bad_Name"]) {
       await expect(readEditingSkills(repoDocs, { action: "read", id }, { userSkillsDir }), id).rejects.toMatchObject({ code: "invalid-input" });
     }
+    // Every bundled id outside the editor and watch guides is under the reserved prefix, so no new
+    // guide can hide a skill the user already saved under a plain name such as "canvas".
+    expect(EDITING_SKILLS.filter((skill) => !skill.id.startsWith("uve-") && skill.category === "editing").map((skill) => skill.id)).toEqual(["editor", "watch"]);
+    await write("canvas/SKILL.md", "---\nname: canvas\ndescription: My board layout notes\n---\nKeep references on the left.\n");
+    expect((await readEditingSkills(repoDocs, { action: "list" }, { userSkillsDir })).skills.find((skill) => skill.id === "canvas")).toMatchObject({ category: "user", available: true });
+    expect((await readEditingSkills(repoDocs, { action: "read", id: "canvas" }, { userSkillsDir })).selected?.content).toContain("Keep references on the left.");
     // A bundled id always opens the bundled guide, and without the folder no user skill is listed.
     expect((await readEditingSkills(repoDocs, { action: "read", id: "editor" }, { userSkillsDir })).selected?.category).toBe("editing");
     expect((await readEditingSkills(repoDocs, { action: "list" })).skills.some((skill) => skill.category === "user")).toBe(false);
@@ -433,7 +445,7 @@ describe("shared UVE skill library", () => {
     const anchors = (text: string) => new Set([...text.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, title]) => title!.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-")));
     // Every page is checked before failing, so one missing target doesn't hide the others.
     const broken: string[] = [];
-    for (const page of ["skills/editor.md", "skills/watch.md", "skills/canvas.md", "reference/canvas.md", "reference/tools/README.md", "reference/tools/skills.md", "reference/tools/context.md", "reference/tools/canvas-read.md", "reference/tools/canvas-edit.md"]) {
+    for (const page of ["skills/editor.md", "skills/watch.md", "skills/uve-canvas/SKILL.md", "reference/canvas.md", "reference/tools/README.md", "reference/tools/skills.md", "reference/tools/context.md", "reference/tools/canvas-read.md", "reference/tools/canvas-edit.md"]) {
       const path = join(repoDocs, page);
       const text = await readFile(path, "utf8");
       for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {

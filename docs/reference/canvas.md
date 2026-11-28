@@ -70,10 +70,10 @@ Two writers share the file, the Canvas page and an agent, and each writes it who
 
 ## Agents
 
-- Read the Canvas with [`canvas_read`](./tools/canvas-read.md) first, and refer to items by their names, not their ids.
+- Read the Canvas with [`canvas_read`](./tools/canvas-read.md) first, naming the project the chat works in, and refer to items by their names, not their ids.
 - Change it only with [`canvas_edit`](./tools/canvas-edit.md), never by editing `canvas.json` with file tools: `canvas_edit` places cards where a person would, marks them `by: "agent"`, fetches a link's preview, and never overwrites a change it has not seen.
 - Never remove the user's items unless they ask.
-- An agent turn's checkpoint covers `canvas.json` and `brief.md`, so the chat's Review shows the change and Undo takes it back while the user has not touched those files since. After that, ⌘Z on the Canvas is the way back.
+- An agent turn's checkpoint covers `brief.md` (unless it is a link, or too large to keep), so the chat's Review shows the change and Undo takes it back while the user has not touched it since. It never covers `canvas.json`, which the user keeps changing while the agent works: the agent's changes there are undone with ⌘Z on the Canvas, one step each, keeping what the user did since.
 - Version history does not capture `canvas.json` yet: restoring a version leaves the Canvas as it is.
 
-The [Canvas skill](../skills/canvas.md) is the workflow: reading the board, writing a script from it, watching linked videos, marking moments.
+The [`uve-canvas` skill](../skills/uve-canvas/SKILL.md) is the workflow: reading the board, writing a script from it, watching linked videos, marking moments.

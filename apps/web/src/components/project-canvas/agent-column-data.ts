@@ -28,10 +28,13 @@ export type TurnContextInput = {
   max?: number;
 };
 
-export type TurnContext = { text: string; chip?: string; base?: string };
+export type TurnContext = { text: string; chip?: string; key?: string; base?: string };
 
 /** How agent-facing text names the page (never "canvas" alone: to the agent that can mean the stage). */
 export const CANVAS_SURFACE_LINE = "The user is on the project's planning Canvas (canvas.json), not the stage or the Board.";
+
+/** The last line of `base`: the selection is there, it is just not sent this time. */
+export const LEFT_OUT_LINE = "What the user has selected or playing is left out of this message (they removed it, or it went with an earlier one).";
 
 const NAME_MAX = 80;
 const LINE_MAX = 400;
@@ -81,19 +84,25 @@ function subclip(item: CanvasItem): string {
   return `, subclip ${parts.filter(Boolean).join(" ")}`;
 }
 
-/** One card for the agent: id, type, name, and where it points (absolute path, subclip, URL). */
+/**
+ * One card for the agent: id, type, name, and where it points (absolute
+ * path, subclip, URL). The id, name and path come from canvas.json, which a
+ * shared project can craft (a path may hold newlines), so they are quoted:
+ * none can start a line of its own in a note the agent trusts as the app's.
+ */
 export function describeItem(item: CanvasItem, projectDir: string): string {
+  const id = JSON.stringify(item.id);
   const name = JSON.stringify(itemName(item));
   let line: string;
   switch (item.type) {
     case "file":
-      line = `${item.id} file ${item.kind} ${name}: ${resolveItemPath(item.path, projectDir)}${subclip(item)}`;
+      line = `${id} file ${item.kind} ${name}: ${JSON.stringify(resolveItemPath(item.path, projectDir))}${subclip(item)}`;
       break;
     case "link":
-      line = `${item.id} link ${name}: ${item.url}`;
+      line = `${id} link ${name}: ${item.url}`;
       break;
     default:
-      line = `${item.id} ${item.type} ${name}`;
+      line = `${id} ${item.type} ${name}`;
   }
   return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX - 1)}…` : line;
 }
@@ -145,9 +154,19 @@ export function buildTurnContext(input: TurnContextInput): TurnContext {
   if (text.length > max) text = `${text.slice(0, max - 1)}…`;
 
   const chip = chipFor(input);
-  // With the chip removed the message is about nothing in particular, but the
-  // agent still needs to know it is talking to someone on the Canvas.
-  return chip ? { text, chip, base: [...head, "Nothing is selected."].join("\n") } : { text };
+  // With the chip removed the agent still needs to know it is talking to
+  // someone on the Canvas, and not to take the selection for empty.
+  return chip ? { text, chip, key: chipKey(input), base: [...head, LEFT_OUT_LINE].join("\n") } : { text };
+}
+
+/**
+ * What the chip stands for, steady while it does: the selected ids in any
+ * order and the card playing, without its time. The chat hides a chip by
+ * this rather than by its label, which two cards can share (two cameras'
+ * C0001.MP4) and which ticks while a card plays.
+ */
+export function chipKey(input: Pick<TurnContextInput, "selected" | "playing">): string {
+  return JSON.stringify([input.selected.map((item) => item.id).sort(), input.playing?.item.id ?? null]);
 }
 
 /** "About: interview_02.mov @ 0:42", "About: 3 items", or nothing. The project is the page's, so it is left out. */

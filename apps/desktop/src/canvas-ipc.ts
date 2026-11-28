@@ -228,7 +228,7 @@ export type CanvasBridge = {
 };
 
 export type CanvasIpcDeps = {
-  /** This profile's userData: where thumbnails are cached, and a place cards may never read. */
+  /** This profile's userData: where thumbnails are cached, and a place cards may never read, except its Drafts (new projects live there). */
   userData: string;
   /** From projects.ts: the watcher's claim hook and the draft write barrier. */
   noteContent: CanvasFileDeps["noteContent"];

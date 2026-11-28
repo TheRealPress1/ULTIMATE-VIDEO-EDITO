@@ -15,6 +15,7 @@ import {
   isEmptyInput,
   isOwnDrag,
   keyDecision,
+  keyOnCanvas,
   nextShuttleRate,
   viewerKeyAction,
 } from "./canvas-input-data";
@@ -147,6 +148,15 @@ describe("canvas keys", () => {
     // Undo and fit work from anywhere on the page.
     expect(keyDecision({ type: "undo" }, { ...onCanvas, onCanvas: false })).toEqual({ prevent: true, act: true });
     expect(keyDecision({ type: "fit" }, { ...onCanvas, viewerOpen: true })).toEqual({ prevent: true, act: true });
+  });
+
+  it("counts focus on the page itself as the canvas's only after a press on the surface", () => {
+    expect(keyOnCanvas("surface", false)).toBe(true);
+    // A card's button that went away leaves the focus on the body: still the canvas.
+    expect(keyOnCanvas("page", true)).toBe(true);
+    // A click on the chat's transcript or the sidebar's background leaves it there too: Delete and the arrows are that panel's.
+    expect(keyOnCanvas("page", false)).toBe(false);
+    expect(keyOnCanvas("elsewhere", true)).toBe(false);
   });
 
   it("leaves a text field its own keys, undo included", () => {

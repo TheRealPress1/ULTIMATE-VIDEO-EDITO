@@ -32,7 +32,7 @@ import { hasMedia, pastedMedia, readClipboardMedia } from "@/lib/clipboard";
 import { mainBridge } from "@/lib/ipc";
 import { applyWheel, dragPan, fitRect, gridFor, grownRect, sameCamera, screenToWorld, visibleRect, zoomStep, zoomTo } from "@/project-canvas/canvas-camera";
 import { AGENT_GLOW_MS, briefCardItem, fitToAspect, isBriefItem, playRange, starterSections } from "@/project-canvas/canvas-card-data";
-import { acceptsDrag, canvasKeyAction, classifyText, classifyTransfer, isEmptyInput, keyDecision } from "@/project-canvas/canvas-input-data";
+import { acceptsDrag, canvasKeyAction, classifyText, classifyTransfer, isEmptyInput, keyDecision, keyOnCanvas } from "@/project-canvas/canvas-input-data";
 import {
   carriedIds,
   countLabel,
@@ -761,7 +761,14 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
     }
   };
 
-  const ownsFocus = (target: EventTarget | null) => target === document.body || target === document.documentElement || (target instanceof Node && root.contains(target));
+  // Whether the last press anywhere in the window was on the surface; the
+  // page opens with the keys its own.
+  let pressedOnSurface = true;
+  const notePress = (event: PointerEvent) => {
+    pressedOnSurface = event.target instanceof Node && root.contains(event.target);
+  };
+  const ownsFocus = (target: EventTarget | null) =>
+    keyOnCanvas(target instanceof Node && root.contains(target) ? "surface" : target === document.body || target === document.documentElement ? "page" : "elsewhere", pressedOnSurface);
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
@@ -882,6 +889,8 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
     });
     observer.observe(root);
     root.addEventListener("wheel", handleWheel, { passive: false });
+    // Capture: a panel that stops its presses still moves the keys away from the canvas.
+    window.addEventListener("pointerdown", notePress, true);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleBlur);
@@ -904,6 +913,7 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
     onCleanup(() => {
       observer.disconnect();
       root.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("pointerdown", notePress, true);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleBlur);
@@ -990,8 +1000,10 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
   // Status: saving, linking, a canvas.json that cannot be read.
 
   const [savingShown, setSavingShown] = createSignal(false);
+  // Not the Brief's typing, which saving() counts too: it is not being saved while someone types.
+  const writing = () => (session.writing ? session.writing() : session.saving());
   createEffect(
-    on(session.saving, (saving) => {
+    on(writing, (saving) => {
       if (!saving) {
         setSavingShown(false);
         return;
@@ -1004,7 +1016,14 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
     const state = session.state();
     return state.status === "broken" ? state.error : null;
   };
+  // Keep my canvas wipes what the file holds, so it is offered only with a
+  // canvas to keep (never the empty one a page that could not read the file
+  // starts as) and asked once more before it writes.
+  const canKeep = () => (session.canKeepCanvas ? session.canKeepCanvas() : true);
+  const [confirmingKeep, setConfirmingKeep] = createSignal(false);
+  createEffect(on(broken, () => setConfirmingKeep(false)));
   const resolveBroken = async (choice: "reload" | "keep") => {
+    setConfirmingKeep(false);
     try {
       if (choice === "reload") await session.reloadFromDisk();
       else await session.overwriteDisk();
@@ -1102,9 +1121,22 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
             <Show when={broken()}>
               {(error) => (
                 <div class="cutroom-plan-pill is-error" role="alert" title={error()}>
-                  <span>canvas.json has an error</span>
-                  <button type="button" onClick={() => void resolveBroken("reload")}>Reload file</button>
-                  <button type="button" onClick={() => void resolveBroken("keep")}>Keep my canvas</button>
+                  <Show
+                    when={confirmingKeep() && canKeep()}
+                    fallback={
+                      <>
+                        <span>canvas.json has an error</span>
+                        <button type="button" onClick={() => void resolveBroken("reload")}>Reload file</button>
+                        <Show when={canKeep()}>
+                          <button type="button" onClick={() => setConfirmingKeep(true)}>Keep my canvas (overwrite)</button>
+                        </Show>
+                      </>
+                    }
+                  >
+                    <span>Write the canvas shown over canvas.json? What the file holds now is lost.</span>
+                    <button type="button" onClick={() => void resolveBroken("keep")}>Overwrite</button>
+                    <button type="button" onClick={() => setConfirmingKeep(false)}>Cancel</button>
+                  </Show>
                 </div>
               )}
             </Show>

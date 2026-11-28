@@ -59,6 +59,14 @@ export type CanvasAgentStep = {
 /** brief.md as the Brief card shows it. `digest` is the version saveBrief writes over. */
 export type CanvasBrief = { text: string | null; digest: string | null; exists: boolean };
 
+/** Typing in the Brief card's editor that the session holds while it is open (CanvasSession.holdBriefDraft). */
+export type CanvasBriefDraft = {
+  /** Whether there is typing to save. */
+  owed(): boolean;
+  /** Saves it over the version the typing started from; resolves once it is on disk or the card has said why not. */
+  save(): Promise<void>;
+};
+
 /**
  * A drag, a resize or any other change made of many small updates that the
  * user means as one: it shows at once and becomes ONE history step (and one
@@ -132,8 +140,14 @@ export interface CanvasSession {
   /** The latest step that came from outside the page (see CanvasAgentStep), or null. */
   lastAgentStep(): CanvasAgentStep | null;
 
-  /** Whether a save is waiting or running (for a "Saving…" hint). */
+  /**
+   * Whether anything is still owed to disk: a save waiting or running, a
+   * paste or drop on its way in, or the Brief's unsaved typing. Leaving the
+   * page waits while it is true.
+   */
   saving(): boolean;
+  /** saving() without the Brief's typing, for a "Saving…" hint that does not show while someone types. */
+  writing?(): boolean;
   /** Why the last save failed ("Could not save: …"), or null; it is tried again with the next change. */
   saveError?(): string | null;
   /** Files being linked into the project's media library ("Linking 3 clips…"), or null. */
@@ -154,13 +168,30 @@ export interface CanvasSession {
   addImage(image: Blob, at?: CanvasPoint): Promise<string>;
 
   brief(): CanvasBrief;
-  /** Saves brief.md over the version brief() shows; a newer one on disk is kept and shown instead (the save is refused). */
-  saveBrief(text: string): Promise<void>;
+  /**
+   * Saves brief.md over `base`, the digest of the version the typing started
+   * from (brief().digest when it is left out); a newer one on disk is kept
+   * and shown instead (the save is refused with CanvasBriefConflict).
+   */
+  saveBrief(text: string, base?: string | null): Promise<void>;
+  /**
+   * Holds the Brief card's typing while its editor is open: saving() reports
+   * it while it is owed, so leaving waits, and flush() saves it first. The
+   * card calls `changed` when owed() may have flipped and `release` when the
+   * editor closes.
+   */
+  holdBriefDraft?(draft: CanvasBriefDraft): { changed(): void; release(): void };
 
   /** In the "broken" state: drops local edits and reads canvas.json again. */
   reloadFromDisk(): Promise<void>;
-  /** In the "broken" state: writes the canvas the page shows over the file on disk. */
+  /** In the "broken" state: writes the canvas the page shows over the file on disk (refused when canKeepCanvas() is false). */
   overwriteDisk(): Promise<void>;
+  /**
+   * In the "broken" state: whether overwriteDisk() has a canvas to keep, one
+   * the page read or changed. Not the empty one a page that could not read
+   * the file starts with, nor over a newer format's file.
+   */
+  canKeepCanvas?(): boolean;
 
   /** Saves now; resolves when what was changed before the call is on disk (fails fast in the "broken" state). */
   flush(): Promise<void>;

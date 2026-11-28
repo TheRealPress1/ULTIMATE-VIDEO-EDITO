@@ -122,6 +122,7 @@ export function createCanvasSession(options: CanvasSessionOptions): CanvasSessio
   const tracked = <T>(read: () => T, equals?: (a: T, b: T) => boolean) => createMemo(() => (version(), read()), undefined, equals ? { equals } : undefined);
   const state = tracked(() => live.state(), sameLoadState);
   const saving = tracked(() => live.saving());
+  const writing = tracked(() => live.writesPending());
   const saveError = tracked(() => live.saveErrorMessage());
   const importing = tracked(() => live.importing(), (a, b) => a?.count === b?.count);
   const brief = tracked(() => live.brief());
@@ -130,6 +131,7 @@ export function createCanvasSession(options: CanvasSessionOptions): CanvasSessio
   const canRedo = tracked(() => live.canRedo());
   const undoLabel = tracked(() => live.undoLabel());
   const redoLabel = tracked(() => live.redoLabel());
+  const canKeepCanvas = tracked(() => live.canKeepCanvas());
 
   // Saves wait for the canvas to rest; leaving the window should not.
   const onBlur = () => void live.flush().catch(() => {});
@@ -160,6 +162,7 @@ export function createCanvasSession(options: CanvasSessionOptions): CanvasSessio
 
     lastAgentStep,
     saving,
+    writing,
     saveError,
     importing,
 
@@ -168,10 +171,12 @@ export function createCanvasSession(options: CanvasSessionOptions): CanvasSessio
     addImage: (image, at) => live.addImage(image, at),
 
     brief,
-    saveBrief: (text) => live.saveBrief(text),
+    saveBrief: (text, base) => live.saveBrief(text, base),
+    holdBriefDraft: (draft) => live.holdBriefDraft(draft),
 
     reloadFromDisk: () => live.reloadFromDisk(),
     overwriteDisk: () => live.overwriteDisk(),
+    canKeepCanvas,
     flush: () => live.flush(),
 
     dispose() {

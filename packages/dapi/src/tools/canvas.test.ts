@@ -46,11 +46,14 @@ describe("canvas tools", () => {
     }
   });
 
-  it("reads the open project by default, with a bounded item count", () => {
-    expect(canvasRead.input.parse({})).toEqual({ limit: 500 });
+  it("needs the project, never the open one by default, and bounds the item count", () => {
+    expect(canvasRead.input.parse({ project })).toEqual({ project, limit: 500 });
+    expect(canvasRead.input.safeParse({}).success).toBe(false);
+    expect(canvasRead.description).toMatch(/Always pass project, the folder this chat works in/);
+    expect(canvasRead.description).not.toMatch(/Default: the project open/);
     expect(canvasRead.input.safeParse({ project, types: ["note", "file"], section: "s_1" }).success).toBe(true);
-    expect(canvasRead.input.safeParse({ types: ["video"] }).success).toBe(false);
-    expect(canvasRead.input.safeParse({ limit: 0 }).success).toBe(false);
+    expect(canvasRead.input.safeParse({ project, types: ["video"] }).success).toBe(false);
+    expect(canvasRead.input.safeParse({ project, limit: 0 }).success).toBe(false);
   });
 
   it("takes every action the Canvas supports", () => {

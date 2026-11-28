@@ -154,6 +154,29 @@ describe("CanvasThumbnails, files", () => {
     expect(quickLook).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a draft's files, the one part of userData that is the user's, and nothing else there", async () => {
+    // A new project lives in userData/Drafts until it is saved (projects.ts draftsRoot).
+    const draft = join(userData, "Drafts", "a1b2c3");
+    const pasted = await file(join(draft, "canvas-files", "Pasted image 1.png"));
+    const downloaded = await file(join(draft, "assets", "reference", "ref.mp4"));
+    const refused = [
+      await file(join(userData, "agent-chat", "transcript.png")),
+      await file(join(userData, "Local Storage", "leveldb", "x.png")),
+      await file(join(userData, "Preferences.png")),
+      await file(join(cacheDir, "thumb.png")),
+    ];
+    const smuggled = join(draft, "canvas-files", "transcript.png");
+    await symlink(join(userData, "agent-chat", "transcript.png"), smuggled);
+    const { service, quickLook } = thumbnails();
+    for (const path of [...refused, smuggled]) expect(await service.get({ path, width: 300 }), path).toBeNull();
+    expect(quickLook).not.toHaveBeenCalled();
+    for (const path of [pasted, downloaded]) expect(await service.get({ path, width: 300 }), path).not.toBeNull();
+    expect(quickLook).toHaveBeenCalledTimes(2);
+    // A store made after the policy was set up is private too.
+    const later = await file(join(userData, "new-store", "x.png"));
+    expect(await service.get({ path: later, width: 300 })).toBeNull();
+  });
+
   it("refuses a relative path or one with a NUL", async () => {
     const { service } = thumbnails();
     await expect(service.get({ path: "Movies/a.mov", width: 300 })).rejects.toThrow("full path");

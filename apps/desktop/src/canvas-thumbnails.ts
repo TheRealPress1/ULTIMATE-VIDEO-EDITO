@@ -85,17 +85,37 @@ export type CanvasThumbnailOptions = {
   version?: string;
 };
 
+/** The folder in userData new projects live in until they are saved (projects.ts `draftsRoot`). */
+const DRAFTS_DIR = "Drafts";
+
 /**
  * Whether the canvas may read a file for its preview: anywhere except the
  * credential stores and private app data the agents' file tools may not
  * read (automatic-policy.ts `decideRead`: ~/.ssh, ~/.aws, ~/.gnupg,
- * keychains, browser profiles, ~/.codex and Claude's stores), plus all of
- * this app's userData (chats, keys, caches) and all of ~/.claude.
+ * keychains, browser profiles, ~/.codex and Claude's stores), plus this
+ * app's userData (chats, keys, caches, Chromium's storage) and all of
+ * ~/.claude. The drafts in userData are the user's own projects, whose
+ * Canvas shows their own files, so they are the one part left readable.
  */
 export function canvasReadPolicy(options: { userData: string; home?: string }): (path: string) => Promise<boolean> {
   const home = options.home ?? homedir();
-  const privateDirs = [options.userData, join(home, ".claude")];
-  return async (path) => (await decideRead({ cwd: dirname(path), path, home, privateDirs })).allow;
+  return async (path) => {
+    const privateDirs = [...(await appStores(options.userData)), join(home, ".claude")];
+    return (await decideRead({ cwd: dirname(path), path, home, privateDirs })).allow;
+  };
+}
+
+/**
+ * Everything in userData but the drafts, listed on each ask rather than
+ * named, so a store added later is private from its first day. All of
+ * userData when it cannot be listed.
+ */
+async function appStores(userData: string): Promise<string[]> {
+  try {
+    return (await readdir(userData)).filter((name) => name !== DRAFTS_DIR).map((name) => join(userData, name));
+  } catch {
+    return [userData];
+  }
 }
 
 /** The width a thumbnail of about `width` pixels is made at. */

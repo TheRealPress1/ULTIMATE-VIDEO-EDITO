@@ -69,8 +69,8 @@ export function useCardEnv(): CardEnv {
  * The preview of `source` at about `cssWidth` CSS pixels on screen: shown
  * at once from what is cached (a smaller one while a sharper one loads),
  * held while shown so the cache never revokes it under the card. Null
- * while `source` is null (the card may not read its file, or is off screen
- * and has nothing yet) and when there is no preview.
+ * while `source` is null (the card may not read its file, or is off screen)
+ * and when there is no preview.
  */
 export function createPreview(env: CardEnv, source: () => ThumbnailSource | null, cssWidth: () => number): Accessor<string | null> {
   const [url, setUrl] = createSignal<string | null>(null);
@@ -83,7 +83,13 @@ export function createPreview(env: CardEnv, source: () => ThumbnailSource | null
   };
   createEffect(() => {
     const subject = source();
-    if (!subject) return;
+    // Let go off screen: every card is drawn, so a board of hundreds would
+    // otherwise hold every preview it ever showed and fill the cache. Back
+    // on screen, a preview still cached shows again at once.
+    if (!subject) {
+      show(null);
+      return;
+    }
     const width = widthBucket(cssWidth(), window.devicePixelRatio || 1);
     const best = env.thumbnails.best(subject, width);
     if (best?.url) show(best.url);

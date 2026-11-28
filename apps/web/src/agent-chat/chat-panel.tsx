@@ -19,7 +19,7 @@ import type { ModelRef } from "@diffusionstudio/agent-chat";
 
 import { attachmentPaths } from "./attachments";
 import { Composer } from "./composer";
-import { contextToSend, keepHidden, visibleChip, type TurnContext } from "./context-chip";
+import { chipKeyOf, contextToSend, keepHidden, visibleChip, type TurnContext } from "./context-chip";
 import { EditReview } from "./edit-review";
 import { HeaderActions } from "./header-actions";
 import { QuestionCard } from "./question-card";
@@ -57,8 +57,9 @@ export type ChatPanelProps = {
    * the transcript, at most TURN_CONTEXT_MAX characters); `chip` is a short
    * label shown above the composer for it ("About: interview_02.mov"),
    * which the user can remove for the next message: then only `base` (the
-   * context without the selection) is sent. The editor and the Canvas page
-   * each pass their own.
+   * context without the selection) is sent, until `key` (what the chip is
+   * about, without the ticking time in its label) changes. The editor and
+   * the Canvas page each pass their own.
    */
   turnContext?: () => TurnContext | undefined;
 };
@@ -100,8 +101,8 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const [sendCount, setSendCount] = createSignal(0);
 
-  // The chip the user removed, or the one the last message went with: hidden
-  // until the selection, and so the chip, changes.
+  // The key of the chip the user removed, or of the one the last message
+  // went with: hidden until the selection changes.
   const [hiddenChip, setHiddenChip] = createSignal<string | null>(null);
   createEffect(() => {
     const kept = keepHidden(props.turnContext?.(), untrack(hiddenChip));
@@ -135,7 +136,7 @@ export function ChatPanel(props: ChatPanelProps) {
     const context = contextToSend(turn, hidden);
     clearDraft(sendKey);
     // Sent with this message: the next one is not about it unless the selection changes.
-    setHiddenChip(turn?.chip?.trim() || hidden);
+    setHiddenChip(chipKeyOf(turn) ?? hidden);
     setSendCount((count) => count + 1);
     send({
       projectId: project.id(),
@@ -210,7 +211,7 @@ export function ChatPanel(props: ChatPanelProps) {
               <span class="truncate">{label()}</span>
               <button
                 type="button"
-                onClick={() => setHiddenChip(label())}
+                onClick={() => setHiddenChip(chipKeyOf(props.turnContext?.()))}
                 aria-label="Don't send this with the next message"
                 title="Don't send this with the next message"
                 class="grid size-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"

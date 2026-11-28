@@ -192,6 +192,20 @@ export type KeyContext = {
   viewerOpen: boolean;
 };
 
+/** Where a key press's target is: in the surface, the page itself (the body), or another panel. */
+export type KeyPlace = "surface" | "page" | "elsewhere";
+
+/**
+ * Whether a key press is on the canvas (KeyContext.onCanvas). The body
+ * counts only when the last press was on the surface (focus falls there
+ * when a card's button goes away): a click on the chat's transcript or the
+ * sidebar's background leaves the focus on the body too, and the keys
+ * pressed next are meant for that panel, not for the selected cards.
+ */
+export function keyOnCanvas(place: KeyPlace, lastPressOnSurface: boolean): boolean {
+  return place === "surface" || (place === "page" && lastPressOnSurface);
+}
+
 // Page zoom (⌘= ⌘- ⌘0, the View menu's) and reload (⌘R) would act on the
 // whole window, the editor's zoom included and unsaved canvas edits lost,
 // so they are kept from the browser and the menu wherever the focus is.
