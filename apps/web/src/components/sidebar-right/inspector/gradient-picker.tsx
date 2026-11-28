@@ -41,6 +41,7 @@ import { Computed, LINEAR_GRADIENT_DEFAULTS, Paint, PaintType, colorToHex, parse
 import { useDerived, useEditor } from "@/engine/hooks";
 import { syncKeyframe } from "@/engine/keyframes";
 import { beginGradientTool, endGradientTool } from "@/engine/gradient-tool";
+import { engineInputSuspended } from "@/engine/input/suspend";
 import { readGradientStops, sameGradientStops, type GradientStop } from "./gradient-stops";
 
 import type { Entity } from "koota";
@@ -232,7 +233,9 @@ export function GradientFillPicker(props: GradientPickerProps) {
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== "Backspace") return;
+    // A picker locked open stays mounted under the project's Canvas: Backspace
+    // there is the Canvas's, not a hidden stop's.
+    if (e.key !== "Backspace" || engineInputSuspended()) return;
     const target = e.target as HTMLElement | null;
     if (
       target instanceof HTMLInputElement ||

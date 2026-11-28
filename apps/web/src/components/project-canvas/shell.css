@@ -17,6 +17,16 @@
 .cutroom-canvas-main { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); }
 .cutroom-canvas-main > * { flex: 1; min-width: 0; min-height: 0; }
 
+/* The Canvas over the editor (canvas-overlay.tsx), below the editor's top
+   bar: the sidebar and the body as on the Canvas page. The editor stays laid
+   out under it, its scroll and its stage's size kept, but inert and not
+   drawn, and in a stacking context of its own so nothing in it shows
+   through. The layer itself, once closed, stays the same way. */
+.cutroom-canvas-host { position: relative; }
+.cutroom-canvas-host > [inert] { visibility: hidden; isolation: isolate; }
+.cutroom-canvas-overlay { position: absolute; inset: 0; z-index: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--background); }
+.cutroom-canvas-overlay > .cutroom-canvas-body { flex: 1; }
+
 /* The projects sidebar. */
 .cutroom-projects-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); flex: 0 0 var(--sidebar-width); min-height: 0; padding: 10px 8px 6px; overflow: hidden; background: var(--background); border-right: 1px solid var(--border); font-size: 12.5px; }
 .cutroom-projects-sidebar[hidden] { display: none; }

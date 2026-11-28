@@ -15,6 +15,8 @@ import { relativeTime } from "@/agent-chat/history-menu";
 import { projectRoute } from "@/hooks/use-project-route";
 import { canvasRoute, openProjectRoute } from "@/project-canvas/surface-preference";
 import { listProjects, projectKey, type ProjectInfo } from "@/projects";
+import { canvasOverlayOpen } from "@/project-canvas/canvas-overlay-state";
+import { openBuddyChat } from "@/components/project-canvas/agent-buddy";
 
 /** The app's other pages, under Home. */
 export function HomeLinks(props: { close: () => void }) {
@@ -84,6 +86,7 @@ export function ProjectsList(props: { close: () => void }) {
 /** Every chat across the projects, with what the sidebar's list had: folders, rename, delete, the trash. */
 export function ChatsList(props: { close: () => void; projectId?: string }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [projects] = createProjectList();
   ensureConnected();
 
@@ -101,12 +104,21 @@ export function ChatsList(props: { close: () => void; projectId?: string }) {
       .map((chat) => ({ chat, project: known.get(chat.projectId)! }));
   });
 
+  // Over the editor's Canvas, the project's chat is the buddy's. The editor's
+  // column is hidden under it, and navigating to the editor already open may
+  // change no route at all, which leaves the Canvas up.
+  const overItsCanvas = (id: string) => location.pathname.startsWith("/projects/") && canvasOverlayOpen() && id === props.projectId;
+
   const openConversation = async (project: ProjectInfo, id: string) => {
     try {
       const found = await openProjectFromList(project);
       if (!found) return;
       props.close();
       setActiveChat(found.id, id);
+      if (overItsCanvas(found.id)) {
+        openBuddyChat();
+        return;
+      }
       setSidebarTab("chat");
       navigate(projectRoute(projectKey(found)));
     } catch (error) {
@@ -118,7 +130,6 @@ export function ChatsList(props: { close: () => void; projectId?: string }) {
   // starts a new chat in the project at hand (or the one used last), in the
   // editor's chat when that is where the user is, else on its Canvas with
   // the agent open.
-  const location = useLocation();
   const startConversation = async () => {
     props.close();
     const id = props.projectId || (await listProjects())[0]?.id;
@@ -127,7 +138,8 @@ export function ChatsList(props: { close: () => void; projectId?: string }) {
       return;
     }
     setActiveChat(id, null);
-    if (location.pathname.startsWith("/projects/")) setSidebarTab("chat");
+    if (overItsCanvas(id)) openBuddyChat();
+    else if (location.pathname.startsWith("/projects/")) setSidebarTab("chat");
     else navigate(canvasRoute(id), { state: { askAgent: true } });
   };
 

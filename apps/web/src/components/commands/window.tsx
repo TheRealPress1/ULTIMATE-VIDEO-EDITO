@@ -4,9 +4,12 @@
 
 import { onCleanup, onMount } from "solid-js";
 import { setActiveChat, setSidebarTab } from "@/agent-chat/store";
+import { openBuddyChat } from "@/components/project-canvas/agent-buddy";
 import { useCommand, useCommands } from "@/context/commands";
 import { useLayout } from "@/context/layout";
 import { useProject } from "@/context/project";
+import { engineInputSuspended } from "@/engine/input/suspend";
+import { canvasOverlayOpen } from "@/project-canvas/canvas-overlay-state";
 
 /** Showing and hiding the panels around the canvas, the chat, and the palette itself. */
 export function WindowCommands() {
@@ -44,10 +47,17 @@ export function WindowCommands() {
     icon: "sidebar-timeline",
     keywords: ["panel", "tracks", "layers", "minimize", "toggle timeline"],
     shortcut: ["⌘", "J"],
+    // Not over the project's Canvas: the timeline is out of sight under it.
+    available: () => !engineInputSuspended(),
     run: toggleTimeline,
   });
 
   const showChat = () => {
+    // Over the project's Canvas the chat is its buddy's: the editor's column is hidden under it.
+    if (canvasOverlayOpen()) {
+      openBuddyChat();
+      return;
+    }
     if (!layout.uiVisible()) layout.toggleUI();
     setSidebarTab("chat");
     // A composer that mounts with the tab focuses itself; one that was up
@@ -114,6 +124,7 @@ export function WindowCommands() {
     }
 
     if (event.key.toLowerCase() === "j" || event.code === "KeyJ") {
+      if (engineInputSuspended()) return;
       event.preventDefault();
       event.stopPropagation();
       toggleTimeline();
@@ -121,6 +132,8 @@ export function WindowCommands() {
     }
 
     if (event.key.toLowerCase() === "l" || event.code === "KeyL") {
+      // The Canvas's buddy has ⌘L of its own, which also closes the chat again.
+      if (canvasOverlayOpen()) return;
       event.preventDefault();
       event.stopPropagation();
       showChat();

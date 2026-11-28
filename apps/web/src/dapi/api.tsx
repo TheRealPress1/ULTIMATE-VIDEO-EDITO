@@ -3,21 +3,22 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { createEffect, createContext, useContext, onCleanup } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 import { useWorld } from "@diffusionstudio/koota-solid";
 import { Project } from "@diffusionstudio/runtime";
 import { useProject } from "@/context/project";
 import { useEngineContext } from "@/engine";
 import { openProjectFolder } from "@/projects";
-import { projectRoute } from "@/hooks/use-project-route";
 import { useFullscreenState } from "@/hooks/use-fullscreen-state";
 import { assert } from "@/utils/common";
 import { toolBridge } from "./bridge";
 import { handlers } from "./handlers";
+import { openInEditor } from "./open-in-editor";
 import { editorSession, requireEditorSession, setEditorSession } from "./session";
 
 import type { JSX, Accessor } from "solid-js";
 import type { ContextFactory } from "./bridge";
+import { closeCanvasOverlay } from "@/project-canvas/canvas-overlay-state";
 
 type EditorApiContextValue = {
   isFullscreen: Accessor<boolean>;
@@ -35,6 +36,7 @@ const EditorApiContext = createContext<EditorApiContextValue>();
  */
 export function EditorApi() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const context: ContextFactory = (signal) => ({
     session: editorSession,
@@ -42,8 +44,7 @@ export function EditorApi() {
     signal,
     app: {
       async openProject(dir) {
-        const project = await openProjectFolder(dir);
-        navigate(projectRoute(project.id || project.name));
+        const project = await openInEditor(dir, { open: openProjectFolder, here: () => location.pathname, navigate, closeCanvasOverlay });
         return { id: project.id, name: project.displayName, dir: project.dir };
       },
     },

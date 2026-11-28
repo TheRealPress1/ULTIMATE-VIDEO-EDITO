@@ -8,6 +8,7 @@ import { createSignal, type Accessor, type Setter } from 'solid-js';
 import { AssetSelection, DrawTool, GradientTool, Hud, Keys, MODIFIER_KEYS, ObjectMaskTool, PathEditor, Pointer, PointerEvents, ProjectConfig, SnapLines } from './traits';
 import { inputSystem } from './input/input-system';
 import { keyOf } from './input/key';
+import { engineInputSuspended } from './input/suspend';
 import { clearClipFrames, clearClipPeaks, clearMedia, clearPeaks, timelineSystem, TimelineSurface, TimelineTool, Snapping, storedSnapping } from './timeline';
 import { clearObjectTrackOf, clearObjectTracks } from './object-mask';
 import { pasteInto, shortcutSystem } from './input/shortcuts';
@@ -122,6 +123,8 @@ class Engine {
 	 * wait for the frame — backspace would have navigated by then.
 	 */
 	private readonly onKeyDown = (event: KeyboardEvent) => {
+		// Covered by the Canvas: its keys, not the timeline's.
+		if (engineInputSuspended()) return;
 		if (
 			event.target instanceof HTMLInputElement
 			|| event.target instanceof HTMLTextAreaElement
@@ -134,6 +137,13 @@ class Engine {
 
 		keys.held.add(key);
 		if (isMod) keys.held.add('mod');
+		// A modifier that went down while the engine was not listening (under
+		// the Canvas, which held its keys) is still down: the event says so,
+		// and ⌘C is not to read as C.
+		if (event.metaKey) keys.held.add('meta').add('mod');
+		if (event.ctrlKey) keys.held.add('control').add('mod');
+		if (event.shiftKey) keys.held.add('shift');
+		if (event.altKey) keys.held.add('alt');
 		if (!event.repeat) {
 			keys.pressed.add(key);
 			if (isMod) keys.pressed.add('mod');
@@ -151,6 +161,7 @@ class Engine {
 	 * composer took for itself.
 	 */
 	private readonly onPaste = (event: ClipboardEvent) => {
+		if (engineInputSuspended()) return;
 		if (
 			event.defaultPrevented
 			|| event.target instanceof HTMLInputElement

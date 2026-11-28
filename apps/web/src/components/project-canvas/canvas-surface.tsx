@@ -50,6 +50,8 @@ import {
 } from "@/project-canvas/canvas-selection-data";
 import { createThumbnailCache } from "@/project-canvas/canvas-thumbnail-cache";
 import { createAsyncCache, createFileAccess, createSessionIds, createStatusBatcher } from "@/project-canvas/file-access";
+import { someoneIsHere } from "@/project-canvas/presence";
+import { layoutProjectMedia, projectMediaSummary, readProjectMedia } from "@/project-canvas/project-media-layout";
 
 import { CanvasContextMenu } from "./canvas-context-menu";
 import { CanvasToolbar } from "./canvas-toolbar";
@@ -172,6 +174,9 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView;
   const seenSetting = settings.define<string[]>("mediaBrowser.permissionNotes", []);
   const [seen, setSeen] = createSignal<string[]>(seenSetting.value);
   const access = createFileAccess(() => ({ places: places(), seen: seen() }));
+  // Opened by someone (the Canvas tab, a project in the sidebar): that press
+  // was the first input, even though it landed outside the board.
+  if (someoneIsHere()) access.activate();
   // What the canvas held when it loaded is restored; items that arrive after
   // (an agent's, a drop's) were just read by whoever added them.
   const sessionIds = createSessionIds();
@@ -921,6 +926,11 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView;
       document.removeEventListener("dragover", preventPageDrop);
       document.removeEventListener("drop", preventPageDrop);
       offHistory();
+      // The session can outlive the surface (the Canvas over the editor
+      // closing mid-drag): a drag keeps where it got to, as its own step,
+      // rather than staying open in it and holding back the agent's edits.
+      if (press?.kind === "move" || press?.kind === "resize") press.gesture?.commit();
+      cancelPress();
       unlisten();
       endSpace();
       endNudge();
@@ -1050,6 +1060,38 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView;
   const cards = createMemo(() => session.canvas().items.filter((item) => item.type !== "section"));
   const empty = () => session.state().status !== "loading" && session.canvas().items.length === 0;
 
+  // A project made before the Canvas opens on an empty board with its
+  // library already full, so the empty state offers to lay that library
+  // out. assets.yml is read once per folder, only while the board is empty,
+  // and the media files themselves are not touched until there are cards.
+  const [manifest, setManifest] = createSignal<{ dir: string; data: unknown } | null>(null);
+  let manifestRead: string | null = null;
+  createEffect(() => {
+    const dir = session.dir();
+    if (!empty() || !dir || manifestRead === dir || !window.desktop) return;
+    manifestRead = dir;
+    mainBridge
+      .call(MAIN_CHANNELS.PROJECTS_MANIFEST_READ, { dir })
+      .then((data) => setManifest({ dir, data }))
+      .catch(() => {});
+  });
+  const projectMedia = createMemo(() => {
+    const read = manifest();
+    return read && read.dir === session.dir() ? readProjectMedia(read.data, read.dir) : null;
+  });
+  const mediaSummary = () => {
+    const media = projectMedia();
+    return media ? projectMediaSummary(media, session.brief().exists) : null;
+  };
+  const layOutMedia = () => {
+    const media = projectMedia();
+    const items = media ? layoutProjectMedia(media, { brief: session.brief().exists, origin: { x: 0, y: 0 } }) : [];
+    if (!items.length) return;
+    const ids = session.add(items, "Lay out project media");
+    view.setSelection([]);
+    fitTo(selectionBounds(session.canvas(), ids));
+  };
+
   const env: CardEnv = {
     session,
     view,
@@ -1119,6 +1161,13 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView;
             <div class="cutroom-plan-empty" data-canvas-chrome>
               <h2>Plan this video</h2>
               <p>Drop footage, pictures, documents or web links here, paste anything, or double-click to write a note. The agent sees everything you put on the canvas.</p>
+              <Show when={mediaSummary()}>
+                {(summary) => (
+                  <button type="button" class="is-primary" onClick={layOutMedia}>
+                    Lay out this project's media <span>{summary()}</span>
+                  </button>
+                )}
+              </Show>
               <button type="button" onClick={startWithSections}>
                 Start with sections <span>Footage · Inspiration · Notes · Script</span>
               </button>

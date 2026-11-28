@@ -6,9 +6,8 @@ import { Show, createEffect, createMemo, createResource, createSignal, onCleanup
 import { Navigate, useBeforeLeave, useLocation, useNavigate } from '@solidjs/router';
 import { toast } from 'somoto';
 
-import { AgentBuddy, openBuddyChat } from '@/components/project-canvas/agent-buddy';
+import { CanvasBody } from '@/components/project-canvas/canvas-overlay';
 import { CanvasPageTopBar } from '@/components/project-canvas/canvas-page-top-bar';
-import { CanvasSurface } from '@/components/project-canvas/canvas-surface';
 import { ProjectsSidebar, ProjectsSidebarCommands } from '@/components/project-canvas/projects-sidebar';
 import { LayoutProvider } from '@/context/layout';
 import { ProjectProvider, useProject, type ProjectContextValue } from '@/context/project';
@@ -27,7 +26,9 @@ import '@/components/project-canvas/shell.css';
  * opens from the canvas's corner. The layout
  * provider is only the editor's stored view settings, so the Edit and Board
  * tabs pick the workspace the editor opens on and the Media panel keeps the
- * editor's height.
+ * editor's height. This is how a project opens from Home or the sidebar; in
+ * the editor, the Canvas tab draws the same body over the editor instead
+ * (components/project-canvas/canvas-overlay.tsx).
  */
 export function ProjectCanvasPage() {
   const ref = useProjectRef();
@@ -116,12 +117,7 @@ function CanvasWorkspace(props: { onProject(project: ProjectContextValue | null)
   return (
     <>
       <CanvasPageTopBar />
-      <div class="cutroom-canvas-body">
-        <main class="cutroom-canvas-main" aria-label="Canvas">
-          <CanvasSurface session={session} view={view} onAsk={openBuddyChat} />
-          <AgentBuddy session={session} view={view} />
-        </main>
-      </div>
+      <CanvasBody session={session} view={view} />
     </>
   );
 }

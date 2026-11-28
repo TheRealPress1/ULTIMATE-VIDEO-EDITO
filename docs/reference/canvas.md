@@ -65,6 +65,7 @@ Two writers share the file, the Canvas page and an agent, and each writes it who
 ## What the Canvas does with files
 
 - Dropping video, image or audio files on the Canvas also links them into the project's media library (`assets.yml`, in a folder named Canvas), in place. Folders and files still in iCloud get a card only.
+- An empty Canvas offers **Lay out this project's media**, one undoable step that puts the media library's clips, pictures and sounds in Footage, Pictures and Sound sections, with the Brief card beside them when there is a `brief.md`, as cards that point at the files where they are (nothing is copied or linked again).
 - A pasted or dropped image that is not yet a file is saved into the project's `canvas-files/` folder, outside `assets/`.
 - Removing a card ("Remove from canvas") takes it off the board. The file stays where it is.
 

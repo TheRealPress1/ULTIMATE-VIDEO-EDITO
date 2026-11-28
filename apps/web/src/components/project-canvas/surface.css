@@ -183,6 +183,11 @@
 .cutroom-plan-empty button { margin-top: 6px; display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-radius: 8px; background: #242424; color: var(--foreground); font-size: 12px; box-shadow: inset 0 0 0 1px #343434; pointer-events: auto; transition: background .12s; }
 .cutroom-plan-empty button:hover { background: #2c2c2c; }
 .cutroom-plan-empty button > span { color: var(--muted-foreground); }
+/* The project's own media, when it has some, comes first; the starter sections sit just under it. */
+.cutroom-plan-empty button.is-primary { background: var(--primary); color: #fff; box-shadow: none; }
+.cutroom-plan-empty button.is-primary:hover { background: var(--primary-hover); }
+.cutroom-plan-empty button.is-primary > span { color: rgb(255 255 255 / .72); }
+.cutroom-plan-empty button + button { margin-top: 0; }
 
 .cutroom-plan-toolbar { position: absolute; left: 50%; bottom: 14px; z-index: 20; display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 12px; background: var(--background); transform: translateX(-50%); box-shadow: 0 0 0 1px var(--border-strong), 0 10px 30px rgb(0 0 0 / .45); -webkit-app-region: no-drag; }
 .cutroom-plan-toolbar .cutroom-timeline-tool { width: 30px; height: 30px; }

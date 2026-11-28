@@ -4,19 +4,27 @@
 
 // The Canvas's media import queue: one batch at a time per project, each
 // over a fresh library, so overlapping drops keep every clip; a save
-// participant while it runs; counts for "Linking 3 clips…".
+// participant while it runs; counts for "Linking 3 clips…". Over the
+// editor, every batch goes into the editor's library and no other.
 
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@diffusionstudio/assets", () => ({ AssetLibrary: class {} }));
-vi.mock("@/projects/fs", () => ({ createProjectFS: () => ({}) }));
+const made = vi.hoisted(() => ({ libraries: 0, fs: 0 }));
+vi.mock("@diffusionstudio/assets", () => ({
+  AssetLibrary: class {
+    constructor() {
+      made.libraries++;
+    }
+  },
+}));
+vi.mock("@/projects/fs", () => ({ createProjectFS: () => (made.fs++, {}) }));
 vi.mock("@/projects/edits", () => ({ registerProjectSaveParticipant: () => () => {} }));
 
-const { CANVAS_LIBRARY_FOLDER, createCanvasImports } = await import("./canvas-import");
+const { CANVAS_LIBRARY_FOLDER, createCanvasImports, createEditorCanvasImports } = await import("./canvas-import");
 
-import type { Manifest } from "@diffusionstudio/assets";
+import type { Asset, Manifest } from "@diffusionstudio/assets";
 import type { ProjectSaveParticipant } from "@/projects/edits";
-import type { CanvasLibrary } from "./canvas-import";
+import type { CanvasLibrary, LiveCanvasLibrary } from "./canvas-import";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 
@@ -128,5 +136,98 @@ describe("canvas import queue", () => {
     await expect(imports.enqueue("", ["/x/a.mov"])).resolves.toEqual({ linked: 0, failed: [] });
     expect(opened).toEqual([]);
     expect(participants.size).toBe(0);
+  });
+});
+
+/**
+ * The editor's library on a fake disk: it holds the manifest in memory and
+ * writes it whole, as AssetLibrary does, on its flush and on any change of
+ * the editor's own (a rename here).
+ */
+function editorLibrary(dir: string) {
+  const disk = new Map<string, Manifest>([[dir, { version: 1, folders: [], assets: [{ id: "id-interview", path: "interview.mov", source: "/x/interview.mov" } as never] }]]);
+  let held = structuredClone(disk.get(dir)!);
+  const folders: string[] = [];
+  const write = async () => {
+    await tick();
+    disk.set(dir, structuredClone(held));
+  };
+  const library: LiveCanvasLibrary = {
+    async import(sources, options) {
+      await tick();
+      folders.push(options.folder);
+      const name = sources[0].split("/").at(-1)!;
+      const asset = { id: `id-${name}`, path: `${options.folder}/${name}`, source: sources[0] } as unknown as Asset;
+      held = { ...held, assets: [...held.assets, asset as never] };
+      return { assets: [asset], failed: [] };
+    },
+    flush: write,
+  };
+  const rename = (from: string, to: string) => {
+    held = { ...held, assets: held.assets.map((asset) => (asset.path === from ? { ...asset, path: to } : asset)) };
+    return write();
+  };
+  const paths = () => (disk.get(dir)?.assets ?? []).map((asset) => asset.path);
+  return { library, rename, paths, folders };
+}
+
+describe("the queue of the Canvas over the editor", () => {
+  it("links into the editor's library, never a second one, and the editor's next write keeps the clips", async () => {
+    made.libraries = made.fs = 0;
+    const editor = editorLibrary("/p/Nike");
+    const asked: string[] = [];
+    const imports = createEditorCanvasImports(
+      async (dir) => (asked.push(dir), editor.library),
+      () => () => {},
+    );
+    const first = imports.enqueue("/p/Nike", ["/Volumes/Card/a.mov", "/Volumes/Card/b.mov"]);
+    const second = imports.enqueue("/p/Nike", ["/Volumes/Card/c.mov"]);
+    expect(imports.pending("/p/Nike")).toBe(3);
+    await expect(first).resolves.toEqual({ linked: 2, failed: [] });
+    await expect(second).resolves.toEqual({ linked: 1, failed: [] });
+    expect(made).toEqual({ libraries: 0, fs: 0 });
+    expect(asked).toEqual(["/p/Nike", "/p/Nike"]);
+    expect(new Set(editor.folders)).toEqual(new Set([CANVAS_LIBRARY_FOLDER]));
+    expect(editor.paths()).toEqual(["interview.mov", "Canvas/a.mov", "Canvas/b.mov", "Canvas/c.mov"]);
+
+    // Back in Edit, the user renames a clip: the editor writes what it holds.
+    await editor.rename("interview.mov", "Interview.mov");
+    expect(editor.paths()).toEqual(["Interview.mov", "Canvas/a.mov", "Canvas/b.mov", "Canvas/c.mov"]);
+    expect(imports.pending("/p/Nike")).toBe(0);
+  });
+
+  it("joins the save barrier while it links, so leaving the editor waits for the clips", async () => {
+    const editor = editorLibrary("/p/Nike");
+    const participants: ProjectSaveParticipant[] = [];
+    const imports = createEditorCanvasImports(
+      async () => editor.library,
+      (_dir, participant) => {
+        participants.push(participant);
+        return () => participants.splice(participants.indexOf(participant), 1);
+      },
+    );
+    const done = imports.enqueue("/p/Nike", ["/x/a.mov"]);
+    expect(participants).toHaveLength(1);
+    await participants[0].flush();
+    expect(editor.paths()).toContain("Canvas/a.mov");
+    await done;
+    expect(participants).toEqual([]);
+  });
+
+  it("reports a batch the editor could not take, and goes on with the next", async () => {
+    const editor = editorLibrary("/p/Nike");
+    let shows = "/p/Other";
+    const imports = createEditorCanvasImports(
+      async (dir) => {
+        if (dir !== shows) throw new Error("The editor no longer shows this project.");
+        return editor.library;
+      },
+      () => () => {},
+    );
+    await expect(imports.enqueue("/p/Nike", ["/x/a.mov"])).rejects.toThrow("no longer shows this project");
+    shows = "/p/Nike";
+    await expect(imports.enqueue("/p/Nike", ["/x/b.mov"])).resolves.toEqual({ linked: 1, failed: [] });
+    expect(editor.paths()).toEqual(["interview.mov", "Canvas/b.mov"]);
+    expect(made.libraries).toBe(0);
   });
 });

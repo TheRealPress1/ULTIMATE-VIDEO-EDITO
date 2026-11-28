@@ -45,6 +45,8 @@ With no project open (the app sits at the dashboard) the report is just `{ rootD
 
 On a project's planning Canvas (`view: "canvas"`), `projectDir` is that project, but there is no world either: `currentTime` is null and `fontFamilies` empty, and the editor tools answer that they need the Edit workspace. [`canvas_read`](./canvas-read.md) and [`canvas_edit`](./canvas-edit.md) work there, as do the inspection tools with absolute paths. [`open`](./open.md) takes the user from their Canvas to the editor, so ask them first.
 
+The user can also open the Canvas from the editor's Canvas tab. The editor then keeps running under it, so `view` is still `"canvas"` but `currentTime` and `fontFamilies` are the editor's, and the editor tools work on the timeline the user cannot see. Say what you changed there: it shows when they go back to Edit.
+
 `jobs` lists the work running in the background: mask tracks started with [`segment`](./segment.md) (or `generate`'s `sam-2.1`) and long [`analyze`](./analyze.md) runs, plus those that ended in the last ten minutes. They live in the app until it reloads. A row says where a job stands; the job's own tool says what it made.
 
 `rootDir` is reported whether or not a project is open — it is where a caller with nothing open goes to find one. It is not where the app creates projects: a new project starts as a draft in the app's own folder, and moves when the user saves it (⌘S), which also makes its parent the new `rootDir`.

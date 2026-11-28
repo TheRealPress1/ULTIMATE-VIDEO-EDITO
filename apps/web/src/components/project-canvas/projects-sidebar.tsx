@@ -148,6 +148,13 @@ type ProjectsSidebarProps = {
   onRenameActive?: (name: string) => Promise<void>;
   /** Whether it can be hidden (the Canvas page); Home always shows it. */
   collapsible?: boolean;
+  /**
+   * Opens the open project on `destination` where the page does that in
+   * place: over the editor, "Open in editor" closes the Canvas, as going to
+   * the editor's route from the editor would do nothing. Without it the row
+   * navigates.
+   */
+  onOpenActive?: (destination: ProjectSurface) => void;
 };
 
 export function ProjectsSidebar(props: ProjectsSidebarProps) {
@@ -228,7 +235,10 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
     <ProjectRow
       project={record}
       active={isActive(record)}
-      onOpen={(destination) => void open(record, destination)}
+      onOpen={(destination) => {
+        if (isActive(record) && props.onOpenActive) props.onOpenActive(destination ?? "canvas");
+        else void open(record, destination);
+      }}
       onRename={(name) => rename(record, name)}
       onDelete={() => setPendingDelete([record])}
     />

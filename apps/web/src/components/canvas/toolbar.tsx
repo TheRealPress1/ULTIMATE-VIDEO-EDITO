@@ -31,6 +31,7 @@ import { LOCAL_MODE } from "@/lib/environment";
 import { isInputTarget } from "@/utils";
 
 import type { ToolbarSlot } from "@/context/layout";
+import { engineInputSuspended } from "@/engine/input/suspend";
 
 const CURSOR_TOOLS = [
   { tool: ToolType.MOVE, label: 'Move', shortcut: 'V', icon: 'move', menuIcon: 'move-small' },
@@ -101,7 +102,7 @@ export function Toolbar() {
     if (LOCAL_MODE) return;
     if (event.key.toLowerCase() !== "g" || event.repeat) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (isInputTarget(event)) return;
+    if (isInputTarget(event) || engineInputSuspended()) return;
 
     event.preventDefault();
     setPromptInputOpen(!promptInputOpen());

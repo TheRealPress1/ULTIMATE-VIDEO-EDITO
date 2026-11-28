@@ -15,6 +15,7 @@ import { revealPath } from "@/lib/shell";
 import { isWindowsDesktop } from "@/projects";
 
 import type { Asset } from "@diffusionstudio/assets";
+import { engineInputSuspended } from "@/engine/input/suspend";
 
 /** The layer option for the library's root; no folder path starts with a slash. */
 const ROOT = "/";
@@ -111,6 +112,8 @@ export function MediaAssetCommands() {
   // as held. By code: ⌥ turns the O into another character on a Mac.
   const onKeyDown = (event: KeyboardEvent) => {
     if (!(event.metaKey || event.ctrlKey) || event.code !== "KeyO") return;
+    // The project's Canvas covers the editor: the asset these act on is out of sight.
+    if (engineInputSuspended()) return;
 
     if (event.shiftKey && !event.altKey && listed().length > 0) {
       event.preventDefault();
