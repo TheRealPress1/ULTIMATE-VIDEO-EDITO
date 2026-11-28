@@ -41,6 +41,7 @@ const AUDIO_ADDON = ["Audio intelligence add-on (installs by itself on first use
 export const EDITING_SKILLS: readonly EditingSkill[] = [
   base("editor", "Editor (start here)", "The default guide: understand the footage, build the edit in the project's JSX, and verify it before delivery."),
   base("watch", "Watch footage", "Summarize footage, find moments and quotes, and check claims about a video or audio file without editing it."),
+  base("canvas", "Planning Canvas", "Read the project's planning Canvas, look at the footage, moments and links on it, mark moments, and turn the board into a script in brief.md, changing it only with canvas_edit."),
   builtIn("uve-scripting", "Scripting & shot plans", "Turn an idea or a draft into a filmable short-form script and shot plan in the project's brief.md, then check it with script_lint and against the recorded read."),
   builtIn("uve-clean-edit", "Clean talking-head edit", "Cut a talking head, interview or podcast to its best takes: remove retakes, fillers and dead air at a deliberate pace, then caption and verify the joins."),
   builtIn("uve-story-selection", "Story & highlights", "Find complete moments, compare hooks and payoffs, and assemble a story grounded in source timestamps."),

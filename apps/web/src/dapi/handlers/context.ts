@@ -5,6 +5,7 @@
 import { Computed, Fonts, FrameRate, getActiveEntity } from "@diffusionstudio/runtime";
 import { CONTEXT_JOB_LIMIT } from "@diffusionstudio/dapi";
 import { saveFolder } from "@/projects";
+import { canvasSession } from "../canvas-session-slot";
 import { localJobRows } from "../local/jobs";
 import { analyzeJobRows } from "./analyze";
 
@@ -18,7 +19,9 @@ import type { ToolHandler } from "../handler";
  * playhead sits, and which font families are actually registered in the
  * world drawing it — and the background jobs the app holds (mask tracks,
  * analyses), which no file records.
- * With no project open only the root and the jobs are left to report.
+ * With no project open only the root and the jobs are left to report. On a
+ * project's Canvas there is a project but no world: `view` says which, so
+ * an agent asks before `open` takes the user to the editor.
  */
 export const context: ToolHandler<"context"> = async (_, ctx) => {
   const rootDir = saveFolder();
@@ -26,15 +29,23 @@ export const context: ToolHandler<"context"> = async (_, ctx) => {
   const rows = [...localJobRows(), ...analyzeJobRows()];
   const jobs = [...rows.filter(running), ...rows.filter((job) => !running(job))].slice(0, CONTEXT_JOB_LIMIT);
 
+  // The Canvas is where the user is whenever its page is mounted. An editor
+  // still mounted under it for the same project has the playhead and fonts;
+  // one for any other project has nothing to say about this one.
+  const canvas = canvasSession();
   const open = ctx.session();
-  if (!open) return { rootDir, projectDir: null, currentTime: null, fontFamilies: [], jobs };
+  const view = canvas ? "canvas" : open ? "editor" : null;
+  const editor = open && (!canvas || open.project.dir() === canvas.dir()) ? open : null;
+  // A Canvas's folder is "" while its draft moves.
+  if (!editor) return { rootDir, view, projectDir: canvas?.dir() || null, currentTime: null, fontFamilies: [], jobs };
 
-  const { world, project } = open;
+  const { world, project } = editor;
   const frameRate = world.get(FrameRate)?.value || 30;
   const active = getActiveEntity(world);
 
   return {
     rootDir,
+    view,
     projectDir: project.dir(),
     // Seconds, the unit the source places clips in; null when no scene is
     // active, which is when there is no playhead to report.

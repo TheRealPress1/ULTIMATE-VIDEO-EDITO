@@ -15,6 +15,7 @@ import { soundAnalyze } from "./sound";
 import { mediaSearch } from "./media";
 import { scriptLint } from "./script";
 import { askGemini } from "./gemini";
+import { canvasRead, canvasEdit } from "./canvas";
 
 import type { MainHandlers } from "../handler";
 
@@ -37,4 +38,6 @@ export const mainHandlers: MainHandlers = {
   media_search: mediaSearch,
   script_lint: scriptLint,
   ask_gemini: askGemini,
+  canvas_read: canvasRead,
+  canvas_edit: canvasEdit,
 };

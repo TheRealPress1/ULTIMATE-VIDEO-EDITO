@@ -131,6 +131,18 @@ export type { AnalyzeDepth, AnalyzeFocus } from "./tools/analyze";
 export { SEGMENT_DEFAULT_WAIT_SECONDS, SEGMENT_MAX_WAIT_SECONDS, flattenSegmentJob, segmentRequest } from "./tools/segment";
 export type { SegmentAnswer } from "./tools/segment";
 export { CONTEXT_JOB_LIMIT } from "./tools/context";
+export {
+  CANVAS_ACTIONS_NEEDING_REVISION,
+  CANVAS_EDIT_ACTIONS,
+  CANVAS_EDIT_MAX_ACTIONS,
+  CANVAS_NOTE_MAX,
+  CANVAS_READ_DEFAULT_LIMIT,
+  CANVAS_READ_MAX_LIMIT,
+  CANVAS_TITLE_MAX,
+  CanvasEditAction,
+  CanvasReadItem,
+  CanvasRevision,
+} from "./tools/canvas";
 export { ISSUE_LOG_TAIL } from "./tools/report";
 export { LOG_TAIL, LOG_MESSAGE_MAX } from "./tools/logs";
 export { FONT_LIMIT } from "./tools/fonts";

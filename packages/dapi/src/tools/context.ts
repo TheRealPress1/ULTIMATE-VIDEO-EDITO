@@ -29,11 +29,16 @@ export const context = defineTool({
   name: "context",
   title: "App context",
   description:
-    "Report the current app context: the folder projects are saved to (always reported), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds (segment mask tracks and analyze jobs: running ones and those that ended in the last few minutes, with their state and progress).",
+    "Report the current app context: the folder projects are saved to (always reported), where the user is (`view`: the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds (segment mask tracks and analyze jobs: running ones and those that ended in the last few minutes, with their state and progress). On the Canvas there is no playhead or world: editor tools need the editor, and `open` takes the user there, so ask first.",
   input: z.object({}),
   output: z.object({
     rootDir: z.string().nullable().describe("folder the last project was saved to; null until one has been saved"),
-    projectDir: z.string().nullable().describe("absolute path of the open project; null when none is open"),
+    view: z
+      .enum(["canvas", "editor"])
+      .nullable()
+      .optional()
+      .describe("where the user is: `canvas`, the project's planning Canvas (read and change it with canvas_read and canvas_edit); `editor`, the Edit or Board workspace; null at the dashboard"),
+    projectDir: z.string().nullable().describe("absolute path of the open project, on its Canvas or in the editor; null when none is open"),
     currentTime: z
       .number()
       .nullable()

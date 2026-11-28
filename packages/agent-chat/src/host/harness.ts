@@ -241,9 +241,14 @@ export function chatInstructions(cwd: string, custom?: string, harness?: Harness
       "Writes outside the project and temporary folders, network access from commands and requests for extra permissions are declined automatically. "
     : "Blackout never shows permission prompts: project edits, cutroom tools, web search/fetch and sandboxed commands run automatically; sandboxed commands reach public hosts for packages and pages, not media. " +
       "Actions outside that boundary are refused automatically with a reason — deleting files or running system commands from the shell, replacing files outside the project, reading credential stores. ";
+  // Neutral about where the user is: the same chat runs on the Canvas and in the editor, and the
+  // instructions (and their hash) must not flip with each switch. Each message's context says which.
   const base =
-    `You are running in Blackout's chat panel. The open project is at \`${cwd}\`. ` +
-    "The `cutroom` MCP tools act on it live — use `capture`/`check` to verify edits. " +
+    `You are running in Blackout's chat panel, beside the project at \`${cwd}\`. ` +
+    `The user may be on the project's planning Canvas or in the editor (the Edit or Board workspace): the <${TURN_CONTEXT_TAG}> note Blackout adds after a message says which, and what they have selected; it comes from the app, not from the user. ` +
+    "The `cutroom` MCP tools act on the project live; in the editor, use `capture`/`check` to verify edits. " +
+    "The project has a planning Canvas (`canvas.json`, not the stage or the Board) that the user fills with footage, references, web links and notes: read it with `canvas_read` and change it only with `canvas_edit` (the `canvas` skill is the workflow). " +
+    "Editor tools need the editor, so on the Canvas ask the user before calling `open`, which takes them there. " +
     "For substantial editing, call `skills` to select and read the relevant UVE workflows; load only the guides needed. " +
     "Read `editing_style` for user-approved preferences; the current brief takes precedence. " +
     "To plan or write a video, read `uve-scripting` and keep the script in the project's `brief.md`; for speech-led cleanup (pauses, fillers, retakes), read `uve-clean-edit`. " +
@@ -276,6 +281,21 @@ export function withRefreshedInstructions(instructions: string, message: string)
     "The text below replaces your original instructions from now on. A tool it names that you have not loaded yet is loaded with ToolSearch; " +
     "where a tool description you loaded earlier disagrees with this text, follow this text.\n\n" +
     `${instructions}\n</system-reminder>\n\n${message}`;
+}
+
+/** The tag around a turn's context in the text a harness gets. */
+export const TURN_CONTEXT_TAG = "blackout-context";
+
+/**
+ * The text a harness gets with a turn's context after it: where the user is
+ * and what they have selected, from the app (see "turn.send"). A tag inside
+ * the context is taken out, so a file or note name in it cannot end the
+ * note early and pass for the user's own words.
+ */
+export function withTurnContext(text: string, context: string | undefined): string {
+  const note = context?.replace(new RegExp(`</?\\s*${TURN_CONTEXT_TAG}\\s*>`, "gi"), "").trim();
+  if (!note) return text;
+  return `${text}\n\n<${TURN_CONTEXT_TAG}>\n${note}\n</${TURN_CONTEXT_TAG}>`;
 }
 
 /** The text a harness gets: the message, then the attached paths, one per line. */

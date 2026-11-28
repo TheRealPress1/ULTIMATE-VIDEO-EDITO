@@ -4,6 +4,9 @@
 
 // Checkpoints cover composition source, never footage or the asset library.
 // They live outside the project so agent cleanup cannot accidentally erase them.
+// Source is code and data (.tsx, .json, …), which takes in the planning
+// Canvas's canvas.json, plus exactly the root brief.md: the script the agent
+// writes there is the turn's work too, and undoing a turn should take it back.
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -25,6 +28,10 @@ export type Checkpoint = {
 };
 const SOURCE_EXTENSIONS = new Set([".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts", ".json", ".css", ".yaml", ".yml", ".srt", ".vtt"]);
 const EXCLUDED_DIRECTORIES = new Set(["node_modules", "assets", "media", "footage", "exports", "dist", "build", "coverage", "cache"]);
+/** The one markdown file that is source: the brief at the project root (docs/reference/brief.md). */
+const BRIEF = "brief.md";
+/** The planning Canvas, whose own undo (⌘Z on the Canvas) keeps the user's later changes. */
+const CANVAS = "canvas.json";
 const MAX_FILES = 500;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -46,7 +53,19 @@ function sourcePath(path: string): boolean {
   const parts = path.split("/");
   return !isAbsolute(path) && !/^[a-z]:/i.test(path) && !path.includes("\0") && !path.includes("\\") && parts.every((part) => part && part !== ".." && !part.startsWith(".")) &&
     !parts.slice(0, -1).some((part) => EXCLUDED_DIRECTORIES.has(part.toLowerCase())) &&
-    path !== "assets.yml" && SOURCE_EXTENSIONS.has(extname(path).toLowerCase());
+    path !== "assets.yml" && (SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) || path === BRIEF);
+}
+
+/**
+ * Why Undo (or Redo) is refused when the user changed `conflicts`, the
+ * files the agent's turn changed, since. The Canvas has an undo of its own
+ * that rebases on newer changes, so a canvas.json conflict points there.
+ */
+function restoreRefusal(conflicts: readonly string[]): string {
+  const refusal = conflicts.every((path) => path === CANVAS)
+    ? "The Canvas has changed since this agent edit, so Undo was left untouched to preserve your newer edits."
+    : "The composition has changed since this agent edit. Undo was left untouched to preserve your newer edits.";
+  return conflicts.includes(CANVAS) ? `${refusal} Undo the agent's canvas changes with ⌘Z on the Canvas.` : refusal;
 }
 
 async function snapshot(cwd: string): Promise<Snapshot> {
@@ -283,8 +302,11 @@ export class CheckpointStore {
       const expected = checkpoint.undone ? checkpoint.before : checkpoint.after;
       const target = checkpoint.undone ? checkpoint.after : checkpoint.before;
       const actual = await snapshot(cwd);
-      if (changed(expected, actual).length) throw new Error("The composition has changed since this agent edit. Undo was left untouched to preserve your newer edits.");
+      // Only the files the turn changed must still be as it left them: an edit elsewhere since
+      // (a card moved on the Canvas, another file) is the user's, and Undo leaves it alone.
       const paths = changed(expected, target);
+      const conflicts = paths.filter((path) => !equivalent(path, expected[path], actual[path]));
+      if (conflicts.length) throw new Error(restoreRefusal(conflicts));
       const files: RestoreJournal["files"] = {};
       for (const path of paths) {
         await this.checkParents(cwd, path);
