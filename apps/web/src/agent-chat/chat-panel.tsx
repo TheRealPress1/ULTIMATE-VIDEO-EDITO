@@ -48,7 +48,18 @@ import {
 } from "./store";
 import { Transcript } from "./transcript";
 
-export function ChatPanel() {
+export type ChatPanelProps = {
+  /**
+   * What the agent should know about where the user is this turn, read when
+   * a message is sent: `text` goes to the model with the message (never into
+   * the transcript, at most TURN_CONTEXT_MAX characters); `chip` is a short
+   * label the composer can show for it ("About: interview_02.mov"). The
+   * editor and the Canvas page each pass their own.
+   */
+  turnContext?: () => { text: string; chip?: string } | undefined;
+};
+
+export function ChatPanel(props: ChatPanelProps) {
   const project = useProject();
   ensureConnected();
 
@@ -106,6 +117,7 @@ export function ChatPanel() {
     const { text, attachments } = current();
     if (!ref || (!text.trim() && attachments.length === 0)) return;
     const sendKey = key();
+    const context = props.turnContext?.()?.text;
     clearDraft(sendKey);
     setSendCount((count) => count + 1);
     send({
@@ -115,6 +127,7 @@ export function ChatPanel() {
       text,
       attachments: attachmentPaths(attachments),
       model: ref,
+      ...(context ? { context } : {}),
     }).catch((error: Error) => {
       // Nothing typed is lost: the draft comes back with the error.
       restoreDraft(sendKey, { text, attachments });

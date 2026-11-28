@@ -7,6 +7,7 @@
 // view shares, the home-view handoff, and the attachment helpers.
 
 export { ChatPanel } from "./chat-panel";
+export type { ChatPanelProps } from "./chat-panel";
 export { SidebarTabs } from "./sidebar-tabs";
 export { ModelPicker, harnessIcon } from "./model-picker";
 export {

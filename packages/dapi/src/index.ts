@@ -11,6 +11,66 @@ export type { EditingSkill, EditingStyle } from "./editing-skills";
 export { BRIEF_BEATS, BRIEF_FILE, BRIEF_MARKER, BRIEF_VERSION, SHOT_PLAN_COLUMNS, beatKind, formatScriptLine, formatScriptLines, parseBrief, parseNotes, parseScript, parseTargetSeconds, replaceScript, splitSentences } from "./brief";
 export type { Brief, BriefBeat, BriefGoal, BriefNotes, BriefScriptLine } from "./brief";
 export {
+  CANVAS_COLORS,
+  CANVAS_COORD_MAX,
+  CANVAS_EXTENT_MAX,
+  CANVAS_FILE,
+  CANVAS_ITEM_TYPES,
+  CANVAS_MAX_BYTES,
+  CANVAS_MAX_ITEMS,
+  CANVAS_URL_MAX,
+  CANVAS_VERSION,
+  CanvasColorSchema,
+  CanvasFileItemSchema,
+  CanvasItemIdSchema,
+  CanvasItemSchema,
+  CanvasLinkSchema,
+  CanvasNoteSchema,
+  CanvasPathSchema,
+  CanvasSectionSchema,
+  CanvasWebUrlSchema,
+  FILE_KINDS,
+  FileKindSchema,
+  isSafeWebUrl,
+  kindOfPath,
+  newItemId,
+  parseCanvas,
+  relativizePath,
+  resolveItemPath,
+  serializeCanvas,
+} from "./canvas";
+export type {
+  CanvasColor,
+  CanvasFile,
+  CanvasFileItem,
+  CanvasItem,
+  CanvasItemBase,
+  CanvasItemType,
+  CanvasLink,
+  CanvasNote,
+  CanvasParseResult,
+  CanvasSection,
+  FileKind,
+  SerializeCanvasOptions,
+} from "./canvas";
+export { applyPatch, describeCanvasPatch, diffCanvas, emptyPatch, invertPatch, isEmptyPatch, merge3, patchTouchedIds, rebasePatchInverse } from "./canvas-merge";
+export type { CanvasFieldChange, CanvasItemChange, CanvasPatch } from "./canvas-merge";
+export {
+  CANVAS_GAP,
+  CANVAS_SECTION_HEADER,
+  CANVAS_SECTION_PADDING,
+  boundsOf,
+  containsRect,
+  defaultSize,
+  gridLayout,
+  gridSize,
+  itemsInSection,
+  placeNew,
+  rectsOverlap,
+  sectionOf,
+} from "./canvas-layout";
+export type { CanvasPoint, CanvasRect, CanvasSize, GridOptions, PlaceOptions } from "./canvas-layout";
+export {
   DEFAULT_STALE_PHRASES,
   SCRIPT_LINT_CODES,
   SCRIPT_LINT_DEFAULT_WPM,
