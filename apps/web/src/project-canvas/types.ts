@@ -134,6 +134,8 @@ export interface CanvasSession {
 
   /** Whether a save is waiting or running (for a "Saving…" hint). */
   saving(): boolean;
+  /** Why the last save failed ("Could not save: …"), or null; it is tried again with the next change. */
+  saveError?(): string | null;
   /** Files being linked into the project's media library ("Linking 3 clips…"), or null. */
   importing(): { count: number } | null;
 

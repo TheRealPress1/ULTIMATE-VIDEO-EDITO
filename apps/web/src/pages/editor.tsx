@@ -31,6 +31,7 @@ import { applyExternalEdit } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
 import { setInspectEntries } from '@/engine/inspect';
 import { attachLibrary, isLibraryFile } from '@/engine/library';
+import { isCanvasFile } from '@/project-canvas/canvas-session-data';
 import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
@@ -288,7 +289,9 @@ export function EditorPage() {
       if (changed.some(isLibraryFile)) void library.load().catch((error) =>
         toast.error('Could not reload the media library', { description: (error as Error).message }));
 
-      const source = changed.filter((path) => !isLibraryFile(path));
+      // canvas.json, brief.md and pasted images are the Canvas's: an agent
+      // filling the canvas must not recompile the composition each time.
+      const source = changed.filter((path) => !isLibraryFile(path) && !isCanvasFile(path));
       if (!source.length) return;
       // package.json is the config and the record (`main`, `displayName`)
       // in one, so a hand edit to it reloads both; the app's own config
@@ -376,7 +379,7 @@ export function EditorPage() {
       <div class="flex min-h-0 flex-1">
       <Show when={uiVisible()}>
         <section class="cutroom-conversation" aria-label="Project conversation" style={{ width: `${conversationWidth()}px` }}>
-          <div class="cutroom-panel cutroom-panel-agent"><ChatPanel /></div>
+          <div class="cutroom-panel cutroom-panel-agent"><ChatPanel turnContext={() => ({ text: "The user is in the editor (Edit or Board workspace)." })} /></div>
           <div
             role="separator"
             aria-label="Resize project panel"

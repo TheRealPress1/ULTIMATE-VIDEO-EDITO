@@ -2,13 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The in-memory CanvasSession and the CanvasView the page slices build on:
-// steps, gestures as one step, undo that keeps newer work, agent steps,
-// adding files and links, the camera remembered per project. On the
-// reactive build of Solid (vitest.solid.config.ts), so effects really track.
+// The CanvasSession and the CanvasView the page slices build on: steps,
+// gestures as one step, undo that keeps newer work, agent steps, adding
+// files and links (in memory), and the session wired to a fake main (the
+// store and accessors following the file, the folder, the save barrier);
+// the camera remembered per project. On the reactive build of Solid
+// (vitest.solid.config.ts), so effects really track. The saving itself is
+// tested in canvas-session-data.test.ts.
 
-import { createEffect, createRoot } from "solid-js";
+import { createHash } from "node:crypto";
+
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CANVAS_FILE, serializeCanvas } from "@diffusionstudio/dapi";
+import { MAIN_CHANNELS } from "@desktop/main-channels";
 
 const memory = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/init", async () => {
@@ -21,6 +29,30 @@ vi.mock("@/init", async () => {
   return { store: new Store("cutroom.ui", storage) };
 });
 
+// The app around the session: the watcher, the save barrier and the import queue, as fakes.
+const app = vi.hoisted(() => ({
+  watchers: new Map<string, Set<(paths: string[]) => void>>(),
+  participants: [] as { dir: string; participant: { state(): { status: string }; flush(): Promise<void> }; active: boolean }[],
+}));
+vi.mock("@/projects/host", () => ({
+  isDesktop: () => false,
+  watchProject: (dir: string, onChange: (paths: string[]) => void) => {
+    const set = app.watchers.get(dir) ?? new Set();
+    set.add(onChange);
+    app.watchers.set(dir, set);
+    return () => set.delete(onChange);
+  },
+}));
+vi.mock("@/projects/edits", () => ({
+  registerProjectSaveParticipant: (dir: string, participant: (typeof app.participants)[number]["participant"]) => {
+    const entry = { dir, participant, active: true };
+    app.participants.push(entry);
+    return () => void (entry.active = false);
+  },
+}));
+vi.mock("./canvas-import", () => ({ canvasImports: { enqueue: async () => ({ linked: 0, failed: [] }), pending: () => 0, subscribe: () => () => {} } }));
+vi.mock("somoto", () => ({ toast: { error: () => {} } }));
+
 const { createCanvasSession } = await import("./canvas-session");
 const { cameraKey, createCanvasView, CANVAS_ZOOM_MAX } = await import("./canvas-view");
 
@@ -32,7 +64,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function session(initial?: CanvasFile, dir = "/Users/me/Films/Nike") {
+function session(initial: CanvasFile = { version: 1, items: [] }, dir = "/Users/me/Films/Nike") {
   return createRoot((dispose) => {
     roots.push(dispose);
     return createCanvasSession({ projectId: "p1", dir: () => dir, initial });
@@ -196,6 +228,128 @@ describe("CanvasSession (in memory)", () => {
     expect(s.brief()).toEqual({ text: null, digest: null, exists: false });
     await s.saveBrief("# Nike ad\n");
     expect(s.brief()).toMatchObject({ text: "# Nike ad\n", exists: true });
+  });
+});
+
+const sha = (text: string) => createHash("sha1").update(text).digest("hex");
+const settle = async () => {
+  for (let n = 0; n < 6; n++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** canvas.json by folder behind a compare-and-swap, like main's canvas-file.ts. */
+function fakeMain() {
+  const files = new Map<string, string>();
+  const writes: string[] = [];
+  const read = (dir: string) => {
+    const text = files.get(dir);
+    return text === undefined ? { text: null, digest: null } : { text, digest: sha(text) };
+  };
+  const call = async (channel: string, data: { dir: string; text?: string; base?: string | null }) => {
+    await Promise.resolve();
+    if (channel === MAIN_CHANNELS.CANVAS_READ) return read(data.dir);
+    if (channel === MAIN_CHANNELS.CANVAS_BRIEF_READ) return { text: null, digest: null };
+    if (channel === MAIN_CHANNELS.CANVAS_WRITE) {
+      const current = read(data.dir);
+      if (current.digest !== data.base) return { status: "conflict", ...current };
+      files.set(data.dir, data.text!);
+      writes.push(data.dir);
+      return { status: "ok", digest: sha(data.text!) };
+    }
+    throw new Error(`unexpected ${channel}`);
+  };
+  return { files, writes, bridge: { call } as never };
+}
+
+function onDisk(main: ReturnType<typeof fakeMain>, dir: () => string) {
+  return createRoot((dispose) => {
+    roots.push(dispose);
+    return { session: createCanvasSession({ projectId: "p1", dir, bridge: main.bridge, storage: null, saveDelay: 1 }), dispose };
+  });
+}
+
+describe("CanvasSession on disk", () => {
+  afterEach(() => {
+    app.watchers.clear();
+    app.participants.length = 0;
+  });
+
+  it("loads into the store and follows an agent's write fine-grained", async () => {
+    const main = fakeMain();
+    main.files.set("/p/Nike", serializeCanvas(canvasOf(note("a"), note("b"))));
+    const { session: s } = onDisk(main, () => "/p/Nike");
+    const states: string[] = [];
+    const seenA: number[] = [];
+    createRoot((dispose) => {
+      roots.push(dispose);
+      createEffect(() => states.push(s.state().status));
+      createEffect(() => seenA.push(s.item("a")?.x ?? -1));
+    });
+    await settle();
+    expect(ids(s)).toEqual(["a", "b"]);
+    expect(states).toEqual(["loading", "ready"]);
+
+    const agent = async (canvas: CanvasFile) => {
+      main.files.set("/p/Nike", serializeCanvas(canvas));
+      for (const onChange of app.watchers.get("/p/Nike") ?? []) onChange([CANVAS_FILE]);
+      await settle();
+    };
+    await agent(canvasOf(note("a"), note("b", { x: 99 })));
+    expect(s.item("b")).toMatchObject({ x: 99 });
+    expect(seenA).toEqual([-1, 0]);
+    await agent(canvasOf(note("a"), note("b", { x: 99 }), note("c")));
+    expect(ids(s)).toEqual(["a", "b", "c"]);
+    expect(s.undoLabel()).toBe("Agent: added 1 note");
+    expect(s.lastAgentStep()?.ids).toEqual(["c"]);
+    s.undo();
+    expect(ids(s)).toEqual(["a", "b"]);
+    expect(s.undoLabel()).toBe("Agent: moved 1 note");
+    expect(main.writes).toEqual([]);
+  });
+
+  it("reports to the save barrier reactively and saves where the folder went", async () => {
+    const main = fakeMain();
+    main.files.set("/p/Draft", serializeCanvas(canvasOf(note("a"))));
+    const [dir, setDir] = createSignal("/p/Draft");
+    const { session: s } = onDisk(main, dir);
+    await settle();
+    const [first] = app.participants;
+    const statuses: string[] = [];
+    createRoot((dispose) => {
+      roots.push(dispose);
+      createEffect(() => statuses.push(first.participant.state().status));
+    });
+    s.update("a", { text: "Hook" }, "Edit");
+    expect(s.saving()).toBe(true);
+    await s.flush();
+    expect(statuses).toEqual(["saved", "saving", "saved"]);
+
+    setDir("");
+    expect(app.watchers.get("/p/Draft")?.size).toBe(0);
+    expect(first.active).toBe(true);
+    s.update("a", { text: "moving" }, "Edit");
+    main.files.set("/Films/Nike", main.files.get("/p/Draft")!);
+    setDir("/Films/Nike");
+    await s.flush();
+    expect(main.writes).toEqual(["/p/Draft", "/Films/Nike"]);
+    expect(app.participants.map((entry) => [entry.dir, entry.active])).toEqual([
+      ["/p/Draft", false],
+      ["/Films/Nike", true],
+    ]);
+    expect(app.watchers.get("/p/Draft")?.size).toBe(0);
+    expect(app.watchers.get("/Films/Nike")?.size).toBe(1);
+  });
+
+  it("writes what is owed when its owner goes, then leaves the barrier", async () => {
+    const main = fakeMain();
+    main.files.set("/p/Nike", serializeCanvas(canvasOf(note("a"))));
+    const { session: s, dispose } = onDisk(main, () => "/p/Nike");
+    await settle();
+    s.update("a", { x: 7 }, "Move");
+    dispose();
+    await settle();
+    expect(main.writes).toEqual(["/p/Nike"]);
+    expect(app.participants[0].active).toBe(false);
+    expect(s.saveError?.()).toBeNull();
   });
 });
 

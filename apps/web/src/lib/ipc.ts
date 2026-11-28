@@ -20,12 +20,18 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
-// Renderer↔main bridge: `handle` registers a
-// single-subscriber receiver for inbound channels (events from main); `call`
-// sends a request to main and awaits the reply.
+// Renderer↔main bridge: `handle` registers the receiver for an inbound
+// channel (events from main); `call` sends a request to main and awaits the
+// reply.
+//
+// One receiver per channel hears an event: the latest registered. The ones
+// it covers wait underneath and come back, in order, as the receivers above
+// them unregister, so a page that borrows a channel for a while (the Canvas
+// page's undo menu over the engine's EDITOR_HISTORY) gives it back instead
+// of leaving it deaf, whichever of the two lets go first.
 class MainBridge {
   private pending = new Map<string, Pending>();
-  private eventHandlers = new Map<MainEventChannel, EventHandler<MainEventChannel>>();
+  private eventHandlers = new Map<MainEventChannel, { handler: EventHandler<MainEventChannel> }[]>();
   private bound = false;
 
   private bind(): void {
@@ -43,7 +49,7 @@ class MainBridge {
 
     window.desktop.on(MAIN_WIRE.EVENT, (payload) => {
       const envelope = payload as MainEvent;
-      const handler = this.eventHandlers.get(envelope.channel);
+      const handler = this.eventHandlers.get(envelope.channel)?.at(-1)?.handler;
       if (!handler) return;
       try {
         handler(envelope.data as never);
@@ -75,10 +81,17 @@ class MainBridge {
   handle<C extends MainEventChannel>(channel: C, handler: EventHandler<C>): () => void {
     if (!window.desktop) return () => {};
     this.bind();
-    const stored = handler as EventHandler<MainEventChannel>;
-    this.eventHandlers.set(channel, stored);
+    // A wrapper per registration, so the same function registered twice is
+    // two entries and each unregister takes away only its own.
+    const entry = { handler: handler as EventHandler<MainEventChannel> };
+    const stack = this.eventHandlers.get(channel) ?? [];
+    stack.push(entry);
+    this.eventHandlers.set(channel, stack);
     return () => {
-      if (this.eventHandlers.get(channel) === stored) {
+      const index = stack.indexOf(entry);
+      if (index < 0) return;
+      stack.splice(index, 1);
+      if (!stack.length && this.eventHandlers.get(channel) === stack) {
         this.eventHandlers.delete(channel);
       }
     };

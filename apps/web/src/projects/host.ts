@@ -331,6 +331,16 @@ export function writeProjectConfig(dir: string, config: unknown): Promise<void> 
 	return mainBridge.call(MAIN_CHANNELS.PROJECTS_CONFIG_WRITE, { dir, config });
 }
 
+// Who listens to which folder. Main keeps one watcher per folder and its
+// unwatch closes it outright, and the bridge gives a channel to one receiver
+// at a time, so the editor and the Canvas page (or the page and its own
+// canvas.json watch) share one watch and one receiver here: main is told to
+// watch a folder when its first listener comes and to stop when its last
+// goes. The receiver is for every folder at once, since a draft being saved
+// has two for a moment.
+const watching = new Map<string, Set<(path: string) => void>>();
+let stopChanges: (() => void) | undefined;
+
 /**
  * Watches a project folder and calls `onChange` with every file that changed
  * since the last call, coalescing a burst of them — an install, a checkout, a
@@ -340,28 +350,47 @@ export function writeProjectConfig(dir: string, config: unknown): Promise<void> 
  * out of this stream by their content rather than by their timing (see
  * `noteContent` in the desktop's projects.ts) and writes whole files, so no
  * amount of waiting here is load-bearing.
+ *
+ * Any number of callers may watch the same folder, each with its own
+ * `onChange` and delay; the folder stays watched until the last one stops.
  */
 export function watchProject(dir: string, onChange: (paths: string[]) => void, debounceMs = 80): () => void {
 	if (!isDesktop()) return () => { };
 
 	let pending: ReturnType<typeof setTimeout> | undefined;
 	let changed = new Set<string>();
-	const stop = mainBridge.handle(MAIN_CHANNELS.PROJECTS_CHANGED, (event) => {
-		if (event.dir !== dir) return;
-		changed.add(event.path);
+	const listener = (path: string) => {
+		changed.add(path);
 		clearTimeout(pending);
 		pending = setTimeout(() => {
 			const paths = [...changed];
 			changed = new Set();
 			onChange(paths);
 		}, debounceMs);
-	});
+	};
 
-	mainBridge.call(MAIN_CHANNELS.PROJECTS_WATCH, { dir });
+	let listeners = watching.get(dir);
+	if (!listeners) {
+		listeners = new Set();
+		watching.set(dir, listeners);
+		mainBridge.call(MAIN_CHANNELS.PROJECTS_WATCH, { dir });
+	}
+	listeners.add(listener);
+	stopChanges ??= mainBridge.handle(MAIN_CHANNELS.PROJECTS_CHANGED, (event) => {
+		for (const each of [...(watching.get(event.dir) ?? [])]) each(event.path);
+	});
 
 	return () => {
 		clearTimeout(pending);
-		stop();
-		mainBridge.call(MAIN_CHANNELS.PROJECTS_UNWATCH, { dir }).catch(() => { });
+		const current = watching.get(dir);
+		current?.delete(listener);
+		if (current && !current.size) {
+			watching.delete(dir);
+			mainBridge.call(MAIN_CHANNELS.PROJECTS_UNWATCH, { dir }).catch(() => { });
+		}
+		if (!watching.size) {
+			stopChanges?.();
+			stopChanges = undefined;
+		}
 	};
 }
