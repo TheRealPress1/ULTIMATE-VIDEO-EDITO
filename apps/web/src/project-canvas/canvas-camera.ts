@@ -11,10 +11,14 @@
 // A camera maps the canvas to the screen as screen = world × zoom + (x, y),
 // in CSS pixels relative to the surface's top-left corner.
 
-import { CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN } from "./canvas-view";
-
 import type { CanvasPoint, CanvasRect } from "@diffusionstudio/dapi";
 import type { CanvasCamera } from "./types";
+
+// Here rather than in canvas-view.ts, which reads the app's settings (and so
+// localStorage) when it loads: this module stays plain for its tests.
+/** The zoom range (10% to 400%), shared with the view (canvas-view.ts). */
+export const CANVAS_ZOOM_MIN = 0.1;
+export const CANVAS_ZOOM_MAX = 4;
 
 /** deltaY is in lines (deltaMode 1) or pages (deltaMode 2) on some devices. */
 export const DELTA_MODE_SCALE = [1, 16, 600] as const;

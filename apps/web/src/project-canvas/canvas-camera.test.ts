@@ -21,7 +21,7 @@ import {
   zoomStep,
   zoomTo,
 } from "./canvas-camera";
-import { CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN } from "./canvas-view";
+import { CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN } from "./canvas-camera";
 
 const at = (x: number, y: number, zoom: number) => ({ x, y, zoom });
 const wheel = (deltaY: number, fields: Partial<{ deltaX: number; deltaMode: number; ctrlKey: boolean; metaKey: boolean }> = {}) => ({

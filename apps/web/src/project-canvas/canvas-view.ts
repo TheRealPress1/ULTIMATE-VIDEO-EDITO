@@ -11,11 +11,11 @@ import { createSelector, createSignal, getOwner, onCleanup } from "solid-js";
 
 import { store } from "@/init";
 
+import { CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN } from "./canvas-camera";
+
 import type { CanvasCamera, CanvasPlaying, CanvasTool, CanvasView } from "./types";
 
-/** The zoom range (10% to 400%), shared with the camera math (canvas-camera.ts). */
-export const CANVAS_ZOOM_MIN = 0.1;
-export const CANVAS_ZOOM_MAX = 4;
+export { CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN };
 
 /** How long the camera rests before it is remembered: a pan is dozens of moves a second. */
 const CAMERA_SAVE_DELAY = 400;
