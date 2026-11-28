@@ -56,6 +56,9 @@ import { registerGeminiIpc } from "./gemini/ipc";
 import { configureMediaSearch } from "./media-search";
 import { configureMediaDownloads, findInstagramMedia, mediaTools } from "./media-download";
 import { createMediaBrowser } from "./media-browser";
+import { canvasServices, registerCanvasIpc } from "./canvas-ipc";
+import { installWindowGuards } from "./window-guards";
+import { checkExternalUrl } from "./open-external-policy";
 import { configureYtDlp, ytDlp } from "./downloader";
 import {
   compileProject,
@@ -325,6 +328,7 @@ const dapi = new DapiServer({
   version: app.getVersion(),
   logs: () => logBuffer,
   docsDir: docsDir(),
+  canvas: canvasServices,
   window: {
     visible: () => windows.visible(),
     show: () => windows.show(),
@@ -457,6 +461,7 @@ function createWindow(): BrowserWindow {
   }
 
   mainWindow = new BrowserWindow(options);
+  installWindowGuards(mainWindow, { ...(app.isPackaged ? { indexFile: join(app.getAppPath(), "web", "index.html") } : { devUrl: DEV_URL }), openExternal: (url) => shell.openExternal(url) });
 
   captureConsole(mainWindow);
 
@@ -529,7 +534,7 @@ if (squirrelLaunch) {
     windows.show();
   });
 
-  mainBridge.handle(MAIN_CHANNELS.APP_OPEN_EXTERNAL, ({ url }) => shell.openExternal(url));
+  mainBridge.handle(MAIN_CHANNELS.APP_OPEN_EXTERNAL, ({ url }) => shell.openExternal(checkExternalUrl(url)));
   mainBridge.handle(MAIN_CHANNELS.UPDATES_STATUS,async()=> (await releaseUpdates()).snapshot());
   mainBridge.handle(MAIN_CHANNELS.UPDATES_CHECK,async()=> (await releaseUpdates()).check());
   mainBridge.handle(MAIN_CHANNELS.UPDATES_INSTALL,async()=> (await releaseUpdates()).install(async()=>{
@@ -871,6 +876,7 @@ if (squirrelLaunch) {
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_LIST, ({ path, request }) => mediaBrowser.list(path, request));
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_PROBE, ({ path, request }) => mediaBrowser.probe(path, request));
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_CANCEL, ({ request }) => mediaBrowser.cancel(request));
+  registerCanvasIpc(mainBridge, { userData: app.getPath("userData"), noteContent, startWrite, nativeImage, shell, version: app.getVersion() });
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_PICK_FOLDER, async () => {
     // Choosing only: no "New Folder" button, since the browser never writes.
     const options: Electron.OpenDialogOptions = { title: "Add a folder to Places", buttonLabel: "Add", properties: ["openDirectory"] };

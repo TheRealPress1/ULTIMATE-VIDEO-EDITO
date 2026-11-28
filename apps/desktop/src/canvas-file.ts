@@ -164,7 +164,7 @@ export class CanvasFiles {
   }
 
   /** `dir` as an absolute folder that is a Blackout project, or a thrown error saying why not. */
-  private async project(dir: string): Promise<string> {
+  async project(dir: string): Promise<string> {
     if (typeof dir !== "string" || !isAbsolute(dir) || dir.includes("\0")) throw new Error(`Not a project folder: ${String(dir)}`);
     const folder = resolve(dir);
     for (const marker of PROJECT_MARKERS) {
