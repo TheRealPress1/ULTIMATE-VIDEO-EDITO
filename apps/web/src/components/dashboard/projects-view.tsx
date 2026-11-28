@@ -29,7 +29,8 @@ import { DashboardProjectCard } from "./project-card";
 import { createProjectSelection } from "./selection";
 import { parseTimestamp } from "./utils";
 import { DashboardSearchPanel } from "./search-bar";
-import { projectRoute, useReturnHere } from "@/hooks/use-project-route";
+import { useReturnHere } from "@/hooks/use-project-route";
+import { openProjectRoute } from "@/project-canvas/surface-preference";
 import { Icon } from "../ui/icon";
 import { track } from "@/lib/analytics";
 import { isDesktop, openProjectFolder, pickProjectFolder, projectKey, type ProjectInfo } from "@/projects";
@@ -110,7 +111,7 @@ export function DashboardProjectsView(props: DashboardProjectsViewProps) {
     const found = await openProjectFromList(project);
     if (!found) return;
     track('project_opened');
-    navigate(projectRoute(projectKey(found)), { state: returnHere() });
+    navigate(openProjectRoute(projectKey(found)), { state: returnHere() });
   };
 
   const handleDeleted = () => {

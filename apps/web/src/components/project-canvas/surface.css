@@ -1,0 +1,218 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* The planning Canvas surface and its cards. The world layer is scaled by
+   the camera, so whatever must stay the same on screen at any zoom (rings,
+   handles, the agent tag, section titles) divides by --z, the zoom. */
+
+/* It fills the page's canvas area (the menu trigger around it takes no box). */
+.cutroom-plan { position: relative; flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; outline: none; background-color: var(--canvas); background-image: radial-gradient(circle at center, rgb(255 255 255 / .075) 1px, transparent 1.25px); touch-action: none; user-select: none; }
+.cutroom-plan.is-hand { cursor: grab; }
+.cutroom-plan.is-panning, .cutroom-plan.is-panning * { cursor: grabbing !important; }
+.cutroom-plan.is-placing { cursor: crosshair; }
+.cutroom-plan.is-dragging { cursor: default; }
+.cutroom-plan-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.cutroom-plan-world.is-moving { will-change: transform; }
+.cutroom-plan-layer { position: absolute; left: 0; top: 0; }
+
+/* Cards: a box in canvas units with a 1-screen-pixel ring. */
+.cutroom-plan-card { position: absolute; left: 0; top: 0; border-radius: 10px; background: #1d1d1d; color: var(--foreground); box-shadow: 0 0 0 max(1px, calc(1px / var(--z))) #2b2b2b, 0 calc(2px / var(--z)) calc(10px / var(--z)) rgb(0 0 0 / .28); contain: layout style; }
+.cutroom-plan-card:hover { box-shadow: 0 0 0 max(1px, calc(1px / var(--z))) #3a3a3a, 0 calc(2px / var(--z)) calc(10px / var(--z)) rgb(0 0 0 / .32); }
+.cutroom-plan-card.is-selected, .cutroom-plan-card.is-selected:hover { box-shadow: 0 0 0 calc(2px / var(--z)) var(--primary), 0 calc(2px / var(--z)) calc(14px / var(--z)) rgb(0 0 0 / .36); }
+.cutroom-plan-card.is-glowing { animation: cutroom-plan-glow 2.4s ease-out; }
+@keyframes cutroom-plan-glow {
+  0%, 30% { box-shadow: 0 0 0 calc(2px / var(--z)) #7c6cf2, 0 0 calc(26px / var(--z)) rgb(124 108 242 / .55); }
+  100% { box-shadow: 0 0 0 max(1px, calc(1px / var(--z))) #2b2b2b, 0 0 0 rgb(124 108 242 / 0); }
+}
+.cutroom-plan-card-body { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+/* The agent tag scales with its card (it is part of it), never past its size on screen at 100%. */
+.cutroom-plan-agent-tag { position: absolute; top: min(-8px, calc(-8px / var(--z))); right: 10px; z-index: 2; height: min(16px, calc(16px / var(--z))); padding: 0 min(6px, calc(6px / var(--z))); border-radius: min(5px, calc(5px / var(--z))); background: #2f2a4d; color: #c9c2ff; font-size: min(10px, calc(10px / var(--z))); line-height: min(16px, calc(16px / var(--z))); font-weight: 500; letter-spacing: .02em; box-shadow: 0 0 0 max(1px, calc(1px / var(--z))) #443c75; pointer-events: none; white-space: nowrap; }
+.cutroom-plan-handle { position: absolute; z-index: 3; width: calc(9px / var(--z)); height: calc(9px / var(--z)); margin: calc(-4.5px / var(--z)) 0 0 calc(-4.5px / var(--z)); border-radius: calc(2px / var(--z)); background: #fff; box-shadow: 0 0 0 calc(1.5px / var(--z)) var(--primary); }
+.cutroom-plan-handle[data-resize="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.cutroom-plan-handle[data-resize="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.cutroom-plan-handle[data-resize="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.cutroom-plan-handle[data-resize="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+
+/* Media cards: the picture fills the card, the name sits on a fade at the bottom. */
+.cutroom-plan-media { position: absolute; inset: 0; display: grid; place-items: center; background: #141414; }
+.cutroom-plan-media > img, .cutroom-plan-media > video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.cutroom-plan-media > video.is-contain, .cutroom-plan-media > img.is-contain { object-fit: contain; background: #000; }
+.cutroom-plan-caption { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 8px; padding: 18px 10px 8px; background: linear-gradient(to top, rgb(0 0 0 / .72), rgb(0 0 0 / 0)); font-size: 11.5px; line-height: 1.3; pointer-events: none; }
+.cutroom-plan-caption-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f1f1f1; font-weight: 450; }
+.cutroom-plan-caption-meta { flex: none; color: rgb(255 255 255 / .7); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.cutroom-plan-poster-blank { position: absolute; inset: 0 0 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #5f5f5f; font-size: 10.5px; }
+.cutroom-plan-poster-blank svg { width: 30px; height: 30px; }
+.cutroom-plan-badge { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 5px; background: rgb(0 151 255 / .88); color: #fff; font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; }
+.cutroom-plan-state { position: absolute; right: 8px; top: 8px; height: 18px; padding: 0 6px; border-radius: 5px; background: rgb(0 0 0 / .62); color: #e5e5e5; font-size: 10px; line-height: 18px; pointer-events: none; }
+.cutroom-plan-state.is-missing { background: rgb(160 40 40 / .85); color: #fff; }
+.cutroom-plan-play { position: absolute; left: 50%; top: 50%; display: grid; width: 38px; height: 38px; margin: -19px 0 0 -19px; place-items: center; border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff; opacity: 0; transition: opacity .12s, background .12s; backdrop-filter: blur(6px); }
+.cutroom-plan-card:hover .cutroom-plan-play, .cutroom-plan-play.is-shown { opacity: 1; }
+.cutroom-plan-play:hover { background: rgb(0 0 0 / .75); }
+.cutroom-plan-play svg { width: 20px; height: 20px; }
+.cutroom-plan-scrub { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.cutroom-plan-card:hover .cutroom-plan-scrub, .cutroom-plan-scrub.is-shown { opacity: 1; }
+.cutroom-plan-scrub::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / .18); }
+.cutroom-plan-scrub-fill { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--primary); }
+.cutroom-plan-scrub-hover { position: absolute; bottom: 0; width: 1px; height: 9px; background: #fff; }
+.cutroom-plan-scrub-time { position: absolute; bottom: 12px; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: rgb(0 0 0 / .75); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.cutroom-plan-failed { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; background: rgb(10 10 10 / .82); color: #cfcfcf; font-size: 11.5px; text-align: center; }
+.cutroom-plan-failed button, .cutroom-plan-button { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 6px; background: #2c2c2c; color: var(--foreground); font-size: 11.5px; box-shadow: inset 0 0 0 1px #3a3a3a; }
+.cutroom-plan-failed button:hover, .cutroom-plan-button:hover { background: #353535; }
+
+/* Tiles: files the card cannot picture (documents, folders, other files, audio). */
+.cutroom-plan-tile { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px; background: #1f1f1f; }
+.cutroom-plan-tile-glyph { display: grid; width: 40px; height: 48px; place-items: center; border-radius: 6px; background: #2a2a2a; color: #cfcfcf; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; box-shadow: inset 0 0 0 1px #353535; }
+.cutroom-plan-tile-glyph svg { width: 24px; height: 24px; }
+.cutroom-plan-tile-glyph.is-folder { width: 48px; height: 40px; background: #233246; color: #8fc3ff; box-shadow: inset 0 0 0 1px #2d4560; }
+.cutroom-plan-tile-name { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #ededed; font-size: 12px; font-weight: 450; line-height: 1.35; word-break: break-word; }
+.cutroom-plan-tile-meta { margin-top: 2px; color: var(--muted-foreground); font-size: 10.5px; }
+.cutroom-plan-tile-hint { color: #777; font-size: 10.5px; }
+.cutroom-plan-doc { position: absolute; inset: 0; display: flex; flex-direction: column; background: #1f1f1f; }
+.cutroom-plan-doc-page { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f4f4f2; }
+.cutroom-plan-doc-page > img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.cutroom-plan-doc-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid #2b2b2b; font-size: 11.5px; }
+.cutroom-plan-doc-foot > span:first-child { flex: none; padding: 1px 4px; border-radius: 3px; background: #2e2e2e; color: #cfcfcf; font-size: 9.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.cutroom-plan-doc-foot > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e5e5e5; }
+
+/* Audio: a tile with a play button and a progress line. */
+.cutroom-plan-audio { position: absolute; inset: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #1f1f1f; }
+.cutroom-plan-audio-play { display: grid; flex: none; width: 32px; height: 32px; place-items: center; border-radius: 50%; background: #2c2c2c; color: var(--foreground); box-shadow: inset 0 0 0 1px #3a3a3a; }
+.cutroom-plan-audio-play:hover { background: #363636; }
+.cutroom-plan-audio-play svg { width: 18px; height: 18px; }
+.cutroom-plan-audio-text { min-width: 0; flex: 1; }
+.cutroom-plan-audio-line { position: relative; height: 3px; margin-top: 7px; border-radius: 2px; background: #333; overflow: hidden; }
+.cutroom-plan-audio-line > div { position: absolute; left: 0; top: 0; bottom: 0; background: var(--primary); }
+
+/* Links. */
+.cutroom-plan-link { position: absolute; inset: 0; display: flex; flex-direction: column; background: #1f1f1f; }
+.cutroom-plan-link-image { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: #161616; }
+.cutroom-plan-link-image > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cutroom-plan-link-blank { position: absolute; inset: 0; display: grid; place-items: center; color: #5c5c5c; }
+.cutroom-plan-link-blank svg { width: 30px; height: 30px; opacity: .8; }
+.cutroom-plan-link-text { flex: none; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 10px; }
+.cutroom-plan-link-title { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #ededed; font-size: 12px; font-weight: 450; line-height: 1.35; word-break: break-word; }
+.cutroom-plan-link-description { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--muted-foreground); font-size: 11px; line-height: 1.4; }
+.cutroom-plan-link-site { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--muted-foreground); font-size: 10.5px; }
+.cutroom-plan-link-site > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cutroom-plan-link-site svg { flex: none; width: 13px; height: 13px; }
+.cutroom-plan-link-open { display: grid; flex: none; width: 22px; height: 22px; place-items: center; border-radius: 5px; color: var(--muted-foreground); }
+.cutroom-plan-link-open:hover { background: #2e2e2e; color: var(--foreground); }
+.cutroom-plan-link-open svg { width: 16px; height: 16px; }
+
+/* Notes: a tinted card of markdown-lite. */
+.cutroom-plan-note { position: absolute; inset: 0; overflow: hidden; padding: 12px 14px; border-radius: inherit; background: var(--note-bg, #262626); color: var(--note-fg, #e8e8e8); font-size: 12.5px; line-height: 1.5; }
+.cutroom-plan-note.is-empty::before { content: "Empty note"; color: rgb(255 255 255 / .3); }
+.cutroom-plan-note.is-clipped::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 28px; background: linear-gradient(to bottom, transparent, var(--note-bg, #262626)); pointer-events: none; }
+.cutroom-plan-note-input { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; padding: 12px 14px; border: 0; outline: none; border-radius: inherit; background: var(--note-bg, #262626); color: var(--note-fg, #e8e8e8); font: inherit; font-size: 12.5px; line-height: 1.5; user-select: text; -webkit-user-select: text; cursor: text; }
+.cutroom-plan-card[data-color="yellow"] { --note-bg: #3a331d; --note-fg: #f5ecd0; --tint: #e3b341; }
+.cutroom-plan-card[data-color="green"] { --note-bg: #1e3326; --note-fg: #d9f0e0; --tint: #48af86; }
+.cutroom-plan-card[data-color="blue"] { --note-bg: #1c2d40; --note-fg: #d6e7fa; --tint: #3f95f5; }
+.cutroom-plan-card[data-color="purple"] { --note-bg: #2c2443; --note-fg: #e4dcff; --tint: #8f7cf0; }
+.cutroom-plan-card[data-color="pink"] { --note-bg: #3b2234; --note-fg: #f7d9ea; --tint: #e06aa8; }
+.cutroom-plan-card[data-color="red"] { --note-bg: #3d2121; --note-fg: #f8d8d8; --tint: #e5534b; }
+
+/* Markdown-lite. */
+.cutroom-plan-md { display: flex; flex-direction: column; gap: 6px; word-break: break-word; }
+.cutroom-plan-md h1 { font-size: 15px; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.cutroom-plan-md h2 { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.cutroom-plan-md h3 { font-size: 12.5px; font-weight: 600; line-height: 1.4; opacity: .9; }
+.cutroom-plan-md p { margin: 0; }
+.cutroom-plan-md ul, .cutroom-plan-md ol { margin: 0; padding-left: 16px; }
+.cutroom-plan-md ul { list-style: disc; }
+.cutroom-plan-md ol { list-style: decimal; }
+.cutroom-plan-md li { padding-left: 2px; }
+.cutroom-plan-md li[data-depth="1"] { margin-left: 14px; list-style: circle; }
+.cutroom-plan-md li[data-depth="2"], .cutroom-plan-md li[data-depth="3"] { margin-left: 28px; list-style: square; }
+.cutroom-plan-md blockquote { margin: 0; padding-left: 10px; border-left: 2px solid rgb(255 255 255 / .2); opacity: .85; }
+.cutroom-plan-md code { padding: 0 4px; border-radius: 4px; background: rgb(255 255 255 / .08); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .9em; }
+.cutroom-plan-md pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: rgb(0 0 0 / .25); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; }
+.cutroom-plan-md hr { border: 0; border-top: 1px solid rgb(255 255 255 / .14); margin: 2px 0; }
+.cutroom-plan-md table { border-collapse: collapse; font-size: .95em; }
+.cutroom-plan-md td { padding: 3px 10px 3px 0; border-bottom: 1px solid rgb(255 255 255 / .08); vertical-align: top; }
+.cutroom-plan-md tr:first-child td { font-weight: 550; }
+.cutroom-plan-md strong { font-weight: 600; }
+.cutroom-plan-md em { font-style: italic; }
+
+/* The Brief: brief.md as a page. */
+.cutroom-plan-brief { position: absolute; inset: 0; display: flex; flex-direction: column; background: #1f1f1f; border-radius: inherit; }
+.cutroom-plan-brief-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid #2b2b2b; }
+.cutroom-plan-brief-head > strong { font-size: 12.5px; font-weight: 600; }
+.cutroom-plan-brief-head > span { flex: 1; color: var(--muted-foreground); font-size: 10.5px; font-family: "JetBrains Mono", ui-monospace, monospace; }
+.cutroom-plan-brief-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 18px; font-size: 12.5px; line-height: 1.55; color: #e6e6e6; user-select: text; -webkit-user-select: text; }
+.cutroom-plan-brief-empty { color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
+.cutroom-plan-brief-input { flex: 1; min-height: 0; resize: none; padding: 14px 16px; border: 0; outline: none; background: #1a1a1a; color: var(--foreground); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+
+/* Sections: an area drawn behind the cards; only its title strip takes presses. */
+.cutroom-plan-section { position: absolute; left: 0; top: 0; border-radius: 14px; background: color-mix(in srgb, var(--tint, #8a8a8a) 5%, transparent); box-shadow: inset 0 0 0 max(1px, calc(1px / var(--z))) color-mix(in srgb, var(--tint, #8a8a8a) 24%, transparent); pointer-events: none; }
+.cutroom-plan-section[data-color] { --tint: #8a8a8a; }
+.cutroom-plan-section[data-color="yellow"] { --tint: #e3b341; }
+.cutroom-plan-section[data-color="green"] { --tint: #48af86; }
+.cutroom-plan-section[data-color="blue"] { --tint: #3f95f5; }
+.cutroom-plan-section[data-color="purple"] { --tint: #8f7cf0; }
+.cutroom-plan-section[data-color="pink"] { --tint: #e06aa8; }
+.cutroom-plan-section[data-color="red"] { --tint: #e5534b; }
+.cutroom-plan-section.is-selected { box-shadow: inset 0 0 0 calc(2px / var(--z)) var(--primary); }
+.cutroom-plan-section.is-glowing { animation: cutroom-plan-section-glow 2.4s ease-out; }
+@keyframes cutroom-plan-section-glow {
+  0%, 30% { box-shadow: inset 0 0 0 calc(2px / var(--z)) #7c6cf2; }
+  100% { box-shadow: inset 0 0 0 max(1px, calc(1px / var(--z))) color-mix(in srgb, var(--tint, #8a8a8a) 24%, transparent); }
+}
+.cutroom-plan-section-title { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: max(7px, calc(6px / var(--z))); max-width: 100%; height: max(40px, calc(30px / var(--z))); padding: 0 max(14px, calc(10px / var(--z))); pointer-events: auto; cursor: default; }
+.cutroom-plan-section-title > i { flex: none; width: max(8px, calc(7px / var(--z))); height: max(8px, calc(7px / var(--z))); border-radius: 50%; background: var(--tint, #8a8a8a); }
+.cutroom-plan-section-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--tint, #8a8a8a) 35%, #f0f0f0); font-size: max(13px, calc(12px / var(--z))); font-weight: 550; letter-spacing: -.005em; }
+.cutroom-plan-section-title > input { width: max(180px, calc(160px / var(--z))); min-width: 0; padding: 0 4px; border: 0; outline: none; border-radius: 4px; background: rgb(0 0 0 / .35); color: #f0f0f0; font: inherit; font-size: max(13px, calc(12px / var(--z))); font-weight: 550; user-select: text; -webkit-user-select: text; box-shadow: 0 0 0 1px var(--primary); }
+.cutroom-plan-section .cutroom-plan-handle, .cutroom-plan-section .cutroom-plan-agent-tag { pointer-events: auto; }
+
+/* Screen-space layers: the marquee, the drop hint, pills, the empty state, the toolbar. */
+.cutroom-plan-marquee { position: absolute; z-index: 5; border: 1px solid var(--primary); background: rgb(0 151 255 / .08); pointer-events: none; }
+.cutroom-plan-drawing { position: absolute; z-index: 5; border: 1px dashed rgb(255 255 255 / .45); border-radius: 10px; background: rgb(255 255 255 / .03); pointer-events: none; }
+.cutroom-plan-drop { position: absolute; inset: 8px; z-index: 6; display: grid; place-items: center; border: 1px dashed rgb(0 151 255 / .7); border-radius: 14px; background: rgb(0 151 255 / .06); color: #cfe7ff; font-size: 12.5px; pointer-events: none; }
+.cutroom-plan-pills { position: absolute; left: 50%; top: 12px; z-index: 20; display: flex; gap: 6px; transform: translateX(-50%); pointer-events: none; }
+.cutroom-plan-pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px; border-radius: 999px; background: #232323; color: var(--muted-foreground); font-size: 11.5px; white-space: nowrap; box-shadow: 0 0 0 1px #313131, 0 6px 18px rgb(0 0 0 / .35); pointer-events: auto; }
+.cutroom-plan-pill.is-error { height: auto; min-height: 30px; padding: 4px 5px 4px 12px; background: #2b1d1d; color: #f3d0d0; box-shadow: 0 0 0 1px #4d2a2a, 0 6px 18px rgb(0 0 0 / .4); }
+.cutroom-plan-pill.is-error:not(:has(button)) { max-width: min(520px, 70vw); padding-right: 12px; }
+.cutroom-plan-pill.is-error > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cutroom-plan-pill.is-error button { height: 22px; padding: 0 9px; border-radius: 999px; background: rgb(255 255 255 / .08); color: #fbe9e9; font-size: 11.5px; }
+.cutroom-plan-pill.is-error button:hover { background: rgb(255 255 255 / .15); }
+.cutroom-plan-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); animation: cutroom-plan-pulse 1.2s ease-in-out infinite; }
+@keyframes cutroom-plan-pulse { 50% { opacity: .35; } }
+.cutroom-plan-empty { position: absolute; left: 50%; top: 50%; z-index: 4; display: flex; width: min(420px, calc(100% - 48px)); flex-direction: column; align-items: center; gap: 10px; transform: translate(-50%, -60%); text-align: center; pointer-events: none; }
+.cutroom-plan-empty h2 { font-size: 14px; font-weight: 550; color: #e8e8e8; }
+.cutroom-plan-empty p { color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
+.cutroom-plan-empty button { margin-top: 6px; display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-radius: 8px; background: #242424; color: var(--foreground); font-size: 12px; box-shadow: inset 0 0 0 1px #343434; pointer-events: auto; transition: background .12s; }
+.cutroom-plan-empty button:hover { background: #2c2c2c; }
+.cutroom-plan-empty button > span { color: var(--muted-foreground); }
+
+.cutroom-plan-toolbar { position: absolute; left: 50%; bottom: 14px; z-index: 20; display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 12px; background: var(--background); transform: translateX(-50%); box-shadow: 0 0 0 1px var(--border-strong), 0 10px 30px rgb(0 0 0 / .45); -webkit-app-region: no-drag; }
+.cutroom-plan-toolbar .cutroom-timeline-tool { width: 30px; height: 30px; }
+.cutroom-plan-toolbar .cutroom-timeline-tool svg { width: 22px; height: 22px; }
+.cutroom-plan-toolbar-rule { width: 1px; height: 18px; margin: 0 5px; background: var(--border-strong); }
+.cutroom-plan-toolbar-text { height: 30px; padding: 0 9px; border-radius: 6px; color: var(--muted-foreground); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background .12s, color .12s; }
+.cutroom-plan-toolbar-text:hover, .cutroom-plan-toolbar-text[data-expanded] { background: color-mix(in srgb, var(--foreground) 7%, transparent); color: var(--foreground); }
+.cutroom-plan-toolbar-zoom { min-width: 52px; }
+.cutroom-plan-link-form { display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 2px; }
+.cutroom-plan-link-form input { height: 30px; padding: 0 10px; border-radius: 7px; background: #1c1c1c; color: var(--foreground); font-size: 12px; outline: none; box-shadow: inset 0 0 0 1px #3a3a3a; user-select: text; -webkit-user-select: text; }
+.cutroom-plan-link-form input:focus { box-shadow: inset 0 0 0 1px var(--primary); }
+.cutroom-plan-link-form p { color: var(--muted-foreground); font-size: 11px; }
+.cutroom-plan-link-form p.is-error { color: #f19a9a; }
+
+/* The large viewer: the clip on black over the canvas, an editor's transport beneath. */
+.cutroom-plan-viewer { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; background: rgb(7 7 7 / .97); }
+.cutroom-plan-viewer-head { flex: none; display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); }
+.cutroom-plan-viewer-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; }
+.cutroom-plan-viewer-head > span { color: var(--muted-foreground); font-size: 11px; }
+.cutroom-plan-viewer-head > div { flex: 1; }
+/* One track the size of the stage, so a tall (9:16) clip is fitted inside it rather than sizing the track to its own height. */
+.cutroom-plan-viewer-stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 18px; }
+.cutroom-plan-viewer-stage > video { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: transparent; }
+.cutroom-plan-viewer-audio { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--muted-foreground); font-size: 12px; }
+.cutroom-plan-viewer-audio svg { width: 56px; height: 56px; opacity: .6; }
+.cutroom-plan-viewer-marks { position: absolute; top: 4px; height: 3px; background: rgb(255 214 10 / .55); pointer-events: none; }
+.cutroom-plan-viewer-mark { position: absolute; top: 1px; width: 2px; height: 9px; margin-left: -1px; background: #ffd60a; pointer-events: none; }
+.cutroom-plan-viewer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 44px; padding: 0 16px; }
+.cutroom-plan-viewer-row > :last-child { justify-self: end; display: flex; align-items: center; gap: 6px; }
+.cutroom-plan-viewer-hint { color: var(--muted-foreground); font-size: 10.5px; }
+.cutroom-plan-viewer .is-primary { background: var(--primary); box-shadow: none; color: #fff; }
+.cutroom-plan-viewer .is-primary:hover { background: var(--primary-hover); }
+.cutroom-plan-viewer .cutroom-plan-button:disabled { opacity: .4; }

@@ -40,6 +40,7 @@ import {
   type Attachment,
 } from "@/agent-chat";
 import { projectRoute, useReturnHere } from "@/hooks/use-project-route";
+import { openProjectRoute } from "@/project-canvas/surface-preference";
 import { track } from "@/lib/analytics";
 import { isMediaAttachment, releaseAttachment } from "@/agent-chat/attachments";
 import { draftKey, setActiveChat, setDraftAttachments, setDraftText, setSidebarTab } from "@/agent-chat/store";
@@ -277,7 +278,7 @@ export function DashboardHomeView() {
     const found = await openProjectFromList(project);
     if (!found) return;
     track("project_opened");
-    navigate(projectRoute(projectKey(found)), { state: returnHere() });
+    navigate(openProjectRoute(projectKey(found)), { state: returnHere() });
   };
 
   const handleCreateProject = async () => {

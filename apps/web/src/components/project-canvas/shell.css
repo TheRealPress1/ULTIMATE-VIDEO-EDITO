@@ -1,0 +1,59 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* The shell around the planning Canvas, and Home's left side: the projects
+   sidebar, the agent column, the canvas area. The rows reuse the chat list's
+   look (.cutroom-chat-row, .cutroom-chat-folder in index.css) at a denser
+   height, since a sidebar of projects is scanned, not read. */
+
+/* The Canvas page: the top bar across, then the sidebar, then the project.
+   The project's part renders the bar and the body as direct children (its
+   providers draw nothing), so the sidebar outlives a switch of project. */
+.cutroom-canvas-page { display: grid; width: 100%; height: 100vh; min-height: 0; overflow: hidden; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.cutroom-canvas-page > .cutroom-topbar { grid-column: 1 / -1; grid-row: 1; }
+.cutroom-canvas-page > .cutroom-projects-sidebar { grid-column: 1; grid-row: 2; }
+.cutroom-canvas-body { grid-column: 2; grid-row: 2; display: flex; min-width: 0; min-height: 0; }
+.cutroom-canvas-main { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); }
+.cutroom-canvas-main > * { flex: 1; min-width: 0; min-height: 0; }
+
+/* The projects sidebar. */
+.cutroom-projects-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); flex: 0 0 var(--sidebar-width); min-height: 0; padding: 10px 8px 6px; overflow: hidden; background: var(--background); border-right: 1px solid var(--border); font-size: 12.5px; }
+.cutroom-projects-sidebar[hidden] { display: none; }
+.cutroom-projects-filter { display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 8px; border-radius: 7px; background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--muted-foreground); }
+.cutroom-projects-filter:focus-within { box-shadow: inset 0 0 0 1px var(--border-input); }
+.cutroom-projects-filter > svg { width: 16px; height: 16px; flex: none; }
+.cutroom-projects-filter input { flex: 1; min-width: 0; background: transparent; outline: none; font-size: 12px; color: var(--foreground); user-select: text; }
+.cutroom-projects-filter input::placeholder { color: var(--muted-foreground); }
+.cutroom-projects-filter button { display: grid; width: 20px; height: 20px; flex: none; place-items: center; border-radius: 5px; }
+.cutroom-projects-filter button:hover { background: var(--accent); color: var(--foreground); }
+.cutroom-projects-filter button svg { width: 14px; height: 14px; }
+.cutroom-projects-sidebar .cutroom-projects-new { height: 32px; margin-top: 6px; gap: 8px; font-size: 12.5px; }
+.cutroom-projects-sidebar .cutroom-projects-new > svg { width: 16px; height: 16px; }
+.cutroom-projects-sidebar .cutroom-projects-heading { padding: 12px 6px 4px 10px; font-size: 11px; }
+.cutroom-projects-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+.cutroom-projects-sidebar .cutroom-chat-row { height: 30px; margin-bottom: 1px; font-size: 12.5px; }
+.cutroom-projects-sidebar .cutroom-chat-more { top: 3px; }
+.cutroom-projects-sidebar .cutroom-chat-folder { margin-bottom: 2px; }
+.cutroom-projects-sidebar .cutroom-chat-folder-toggle:disabled { color: var(--muted-foreground); }
+.cutroom-projects-sidebar .cutroom-chat-section-label { padding-top: 8px; }
+.cutroom-project-row { color: color-mix(in srgb, var(--foreground) 88%, transparent); }
+.cutroom-project-row.is-active { color: var(--foreground); }
+.cutroom-projects-name-field { display: flex; height: 30px; margin-bottom: 1px; align-items: center; gap: 6px; padding: 0 4px 0 10px; }
+.cutroom-projects-name-field input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border-radius: 5px; outline: none; background: var(--input); box-shadow: inset 0 0 0 1px var(--ring); color: var(--foreground); font-size: 12.5px; user-select: text; }
+
+/* The agent column: the editor's conversation column, with the Media tab under the chat. */
+.cutroom-canvas-agent .cutroom-panel-agent { position: relative; }
+.cutroom-canvas-suggestions { position: absolute; top: 52px; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.cutroom-canvas-suggestions p { padding: 0 2px 2px; color: var(--muted-foreground); font-size: 11px; }
+.cutroom-canvas-suggestions button { max-width: 100%; padding: 6px 11px; border: 1px solid #2c2c2c; border-radius: 999px; color: var(--muted-foreground); font-size: 12px; line-height: 18px; text-align: left; pointer-events: auto; transition: border-color .15s, color .15s; }
+.cutroom-canvas-suggestions button:hover { border-color: #494949; color: var(--foreground); }
+.cutroom-canvas-media { display: flex; flex-direction: column; }
+.cutroom-canvas-media-head { display: flex; height: 36px; flex: none; align-items: center; gap: 6px; padding: 0 16px; border-top: 1px solid var(--border); color: var(--foreground); font-size: 12px; font-weight: 450; text-align: left; }
+.cutroom-canvas-media-head > svg { color: var(--muted-foreground); }
+.cutroom-canvas-media-head:hover > svg { color: var(--foreground); }
+.cutroom-canvas-media-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.cutroom-canvas-media-body.is-hidden { display: none; }
+/* The Media tab brings its tab strip (Project, Media, Footage); on the Canvas
+   it stands alone under its own header, so the strip is left out. */
+.cutroom-canvas-media-body > div > :first-child:has([role="tablist"]) { display: none; }

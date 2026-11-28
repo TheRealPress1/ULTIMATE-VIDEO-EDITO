@@ -13,6 +13,7 @@ import { chatState, ensureConnected, refreshChats, setActiveChat, setSidebarTab 
 import { SidebarHistory } from "@/agent-chat/sidebar-history";
 import { relativeTime } from "@/agent-chat/history-menu";
 import { projectRoute } from "@/hooks/use-project-route";
+import { openProjectRoute } from "@/project-canvas/surface-preference";
 import { projectKey, type ProjectInfo } from "@/projects";
 
 /** The app's other pages, under Home. */
@@ -47,7 +48,7 @@ export function ProjectsList(props: { close: () => void }) {
     props.close();
     try {
       const found = await openProjectFromList(project);
-      if (found) navigate(projectRoute(projectKey(found)));
+      if (found) navigate(openProjectRoute(projectKey(found)));
     } catch (error) {
       toast.error("Could not open project", { description: (error as Error).message });
     }

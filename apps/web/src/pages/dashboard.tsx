@@ -6,6 +6,7 @@ import { useSearchParams } from "@solidjs/router";
 import { Match, Switch, createMemo, createResource } from "solid-js";
 
 import { TopBar } from "@/components/top-bar/top-bar";
+import { ProjectsSidebar } from "@/components/project-canvas/projects-sidebar";
 import { DashboardHomeView } from "@/components/dashboard/home-view";
 import { DashboardMcpView } from "@/components/dashboard/mcp-view";
 import { DashboardProjectsView } from "@/components/dashboard/projects-view";
@@ -28,6 +29,9 @@ export function DashboardPage() {
   return (
     <div class="cutroom-app flex h-screen w-full min-h-0 flex-col overflow-hidden">
       <TopBar />
+      {/* Home's left side is the projects sidebar, always shown here; it hides only on a project's Canvas. */}
+      <div class="flex min-h-0 flex-1">
+      <ProjectsSidebar />
       <main class="cutroom-main flex min-h-0 min-w-0 flex-1 flex-col">
         <Switch fallback={<DashboardHomeView />}>
           <Match when={view() === "projects" || view() === "drafts"}>
@@ -47,6 +51,7 @@ export function DashboardPage() {
           </Match>
         </Switch>
       </main>
+      </div>
     </div>
   );
 }
