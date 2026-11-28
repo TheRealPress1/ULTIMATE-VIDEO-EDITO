@@ -423,6 +423,8 @@ export type SendOptions = {
   text: string;
   attachments: string[];
   model: ModelRef;
+  /** Model-only context for this turn, never shown in the transcript (see "turn.send"). */
+  context?: string;
   /** Final lifecycle guard after connection/save, immediately before dispatch. */
   beforeDispatch?: () => void;
 };
@@ -457,6 +459,7 @@ export async function send(options: SendOptions): Promise<string> {
       text: options.text,
       ...(options.attachments.length ? { attachments: options.attachments } : {}),
       model: options.model,
+      ...(options.context ? { context: options.context } : {}),
     });
     if (!options.chatId) {
       awaitingSnapshot.set(chatId, key);

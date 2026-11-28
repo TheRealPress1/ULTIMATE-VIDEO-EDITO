@@ -1,0 +1,25 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+// The Canvas page's top bar: the app's navigation as on Home (the mark goes
+// Home: the project menu is the editor's), the projects sidebar's toggle,
+// the project's name to rename in place and the draft badge (⌘S saves),
+// and in the middle Canvas | Edit | Board.
+
+import { WorkspaceTabs } from "@/components/workspace-tabs";
+import { DraftBadge, ProjectNameInput } from "@/components/sidebar-left/sidebar-left";
+import { TopBar } from "@/components/top-bar/top-bar";
+
+import { ProjectsSidebarToggle } from "./projects-sidebar";
+
+export function CanvasPageTopBar() {
+  return (
+    <TopBar center={<WorkspaceTabs onCanvas />}>
+      <span class="cutroom-topbar-rule" aria-hidden="true" />
+      <ProjectsSidebarToggle />
+      <ProjectNameInput class="cutroom-topbar-name w-auto field-sizing-content" />
+      <DraftBadge />
+    </TopBar>
+  );
+}

@@ -3,14 +3,18 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // Assistant text as markdown: marked for the parse, DOMPurify for the
-// sanitising, no syntax highlighting. Links open in the shell, not the app.
+// sanitising, no syntax highlighting. Links open outside the app: a local
+// file in its own app or Finder, the rest in the browser (chat-link-data.ts).
 
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { createMemo } from "solid-js";
+import { toast } from "somoto";
 
 import { MAIN_CHANNELS } from "@desktop/main-channels";
 import { mainBridge } from "@/lib/ipc";
+
+import { openChatLink } from "./chat-link-data";
 
 marked.setOptions({ gfm: true, breaks: true, async: false });
 
@@ -30,7 +34,11 @@ const handleClick = (event: MouseEvent) => {
   const anchor = (event.target as HTMLElement).closest("a");
   if (!anchor || !window.desktop) return;
   event.preventDefault();
-  void mainBridge.call(MAIN_CHANNELS.APP_OPEN_EXTERNAL, { url: anchor.href });
+  void openChatLink(anchor.href, {
+    openFile: (path) => mainBridge.call(MAIN_CHANNELS.CANVAS_OPEN_FILE, { path }),
+    openExternal: (url) => mainBridge.call(MAIN_CHANNELS.APP_OPEN_EXTERNAL, { url }),
+    toast,
+  });
 };
 
 /** The classes that give the rendered HTML its 12 px, muted-chrome look. */

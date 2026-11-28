@@ -8,6 +8,8 @@ import { ChatPanel, projectTab, setSidebarTab } from "@/agent-chat";
 import { TopBar } from "@/components/top-bar/top-bar";
 import { SceneSwitch } from "@/components/top-bar/scene-switch";
 import { WorkspaceTabs } from '@/components/workspace-tabs';
+import { CanvasOverlay, CanvasOverlaySidebarToggle } from '@/components/project-canvas/canvas-overlay';
+import { canvasOverlayOpen } from '@/project-canvas/canvas-overlay-state';
 import { Assets } from "@/components/sidebar-left/assets";
 import { Footage } from "@/components/sidebar-left/footage";
 import { MediaBrowser } from "@/components/sidebar-left/media-browser";
@@ -31,6 +33,7 @@ import { applyExternalEdit } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
 import { setInspectEntries } from '@/engine/inspect';
 import { attachLibrary, isLibraryFile } from '@/engine/library';
+import { isCanvasFile } from '@/project-canvas/canvas-session-data';
 import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
@@ -288,7 +291,9 @@ export function EditorPage() {
       if (changed.some(isLibraryFile)) void library.load().catch((error) =>
         toast.error('Could not reload the media library', { description: (error as Error).message }));
 
-      const source = changed.filter((path) => !isLibraryFile(path));
+      // canvas.json, brief.md and pasted images are the Canvas's: an agent
+      // filling the canvas must not recompile the composition each time.
+      const source = changed.filter((path) => !isLibraryFile(path) && !isCanvasFile(path));
       if (!source.length) return;
       // package.json is the config and the record (`main`, `displayName`)
       // in one, so a hand edit to it reloads both; the app's own config
@@ -361,22 +366,28 @@ export function EditorPage() {
           end={
             <>
               <ProjectSafety />
-              <EditorTools />
-              <button type="button" aria-label={inspectorOpen() ? "Hide inspector" : "Show inspector"} title={inspectorOpen() ? "Hide inspector" : "Show inspector"} class="cutroom-topnav-item cutroom-topnav-icon" onClick={() => setInspectorOpen((open) => !open)}><Icon name="settings" /></button>
-              <button type="button" class="cutroom-editor-export" disabled={exporting()} onClick={handleExport}>Export</button>
+              {/* The editor's own: under the Canvas they would act out of sight, and ⌘Z there undoes the Canvas. */}
+              <Show when={!canvasOverlayOpen()}>
+                <EditorTools />
+                <button type="button" aria-label={inspectorOpen() ? "Hide inspector" : "Show inspector"} title={inspectorOpen() ? "Hide inspector" : "Show inspector"} class="cutroom-topnav-item cutroom-topnav-icon" onClick={() => setInspectorOpen((open) => !open)}><Icon name="settings" /></button>
+                <button type="button" class="cutroom-editor-export" disabled={exporting()} onClick={handleExport}>Export</button>
+              </Show>
             </>
           }
         >
           <span class="cutroom-topbar-rule" aria-hidden="true" />
+          <CanvasOverlaySidebarToggle />
           <ProjectNameInput class="cutroom-topbar-name w-auto field-sizing-content" />
           <DraftBadge />
-          <SceneSwitch />
+          <Show when={!canvasOverlayOpen()}><SceneSwitch /></Show>
         </TopBar>
       </Show>
-      <div class="flex min-h-0 flex-1">
+      {/* The Canvas tab draws the Canvas over the editor, which keeps running inert under it. */}
+      <div class="cutroom-canvas-host flex min-h-0 flex-1">
+      <div class="flex min-h-0 min-w-0 flex-1" inert={canvasOverlayOpen()}>
       <Show when={uiVisible()}>
         <section class="cutroom-conversation" aria-label="Project conversation" style={{ width: `${conversationWidth()}px` }}>
-          <div class="cutroom-panel cutroom-panel-agent"><ChatPanel /></div>
+          <div class="cutroom-panel cutroom-panel-agent"><ChatPanel turnContext={() => ({ text: "The user is in the editor (Edit or Board workspace)." })} /></div>
           <div
             role="separator"
             aria-label="Resize project panel"
@@ -437,6 +448,8 @@ export function EditorPage() {
           </Show>
         </div>
       </main>
+      </div>
+      <CanvasOverlay />
       </div>
       <Show when={!uiVisible() && !isWindowsDesktop()}><FloatingProjectHeader /></Show>
     </div>

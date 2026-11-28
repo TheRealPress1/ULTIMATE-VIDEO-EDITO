@@ -9,6 +9,7 @@
 
 import { createSignal, untrack } from "solid-js";
 import { DapiError } from "@diffusionstudio/dapi";
+import { canvasSession } from "./canvas-session-slot";
 
 import type { Accessor } from "solid-js";
 import type { World } from "koota";
@@ -99,9 +100,17 @@ export function waitForEditorSession(dir: string, signal: AbortSignal, timeoutMs
   });
 }
 
+/**
+ * Said when an editor tool is called while the user is on a project's
+ * Canvas. Following "open one first" there would pull the user off the
+ * Canvas mid-plan, so the agent is told to ask instead.
+ */
+export const ON_CANVAS =
+  "The user is on this project's Canvas; editor tools need the Edit workspace. Ask the user before calling `open`, which takes them there. canvas_read and canvas_edit work on the Canvas, and so do analyze, grab, probe and transcribe with absolute paths.";
+
 /** The session, or the failure a caller can act on. */
 export function requireEditorSession(): EditorSession {
   const current = session();
-  if (!current) throw new DapiError("no-project", "No project open — open one first (`dapi open <dir>`).");
+  if (!current) throw new DapiError("no-project", canvasSession() ? ON_CANVAS : "No project open — open one first (`dapi open <dir>`).");
   return current;
 }

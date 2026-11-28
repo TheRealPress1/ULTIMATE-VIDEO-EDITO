@@ -28,6 +28,7 @@ import type { DownloaderStatus } from './downloader/types';
 import type { InstagramAuthStatus, InstagramPublishDraft, InstagramPublishQueue } from './instagram-publishing-types';
 import type { InstagramAuthPoll } from './instagram-auth';
 import type { ReferenceRequest, ReferenceJob, ReferenceResult, ReferenceProgress } from './reference-types';
+import type { CanvasFileRead, CanvasFileStatus, CanvasLinkPreview, CanvasOpenFileResult, CanvasSaveImageRequest, CanvasSaveImageResult, CanvasThumbnail, CanvasThumbnailRequest, CanvasWriteRequest, CanvasWriteResult } from './canvas-types';
 import type { SpeakerAnalysisRequest, SpeakerAnalysisResult, SpeakerAnalysisProgress } from './speaker-types';
 import type { AnalysisCacheRequest, AnalysisCacheResult, AnalysisCachePut } from './analysis-cache-types';
 import type { PlaybackProxyRequest, PlaybackProxyJob, PlaybackProxyResult, PlaybackProxyProgress } from './playback-proxy-types';
@@ -200,6 +201,16 @@ export const MAIN_CHANNELS = {
   PROJECTS_FS_STAT: "projects:fs-stat",
   PROJECTS_FS_REMOVE: "projects:fs-remove",
   PROJECTS_FS_REAL_PATH: "projects:fs-real-path",
+  // The project's planning Canvas (canvas-file.ts, canvas-ipc.ts)
+  CANVAS_READ: "canvas:read",
+  CANVAS_WRITE: "canvas:write",
+  CANVAS_BRIEF_READ: "canvas:brief-read",
+  CANVAS_BRIEF_WRITE: "canvas:brief-write",
+  CANVAS_SAVE_IMAGE: "canvas:save-image",
+  CANVAS_THUMBNAIL: "canvas:thumbnail",
+  CANVAS_LINK_PREVIEW: "canvas:link-preview",
+  CANVAS_OPEN_FILE: "canvas:open-file",
+  CANVAS_FILE_STATUS: "canvas:file-status",
   AGENT_CHAT_ENDPOINT: "agent-chat:endpoint",
   MCP_STATUS: "mcp:status",
   MCP_APPLY: "mcp:apply",
@@ -605,6 +616,20 @@ export type MainRequestMap = {
     request: { dir: string; source: string };
     response: string | null;
   };
+  // The project's planning Canvas (see canvas-types.ts). canvas.json and
+  // brief.md travel as text with the sha1 of their bytes; a write names the
+  // digest it was made from and gets "conflict" (with what is there now)
+  // when the file moved on. These are the page's writes: main claims them.
+  [MAIN_CHANNELS.CANVAS_READ]: { request: { dir: string }; response: CanvasFileRead };
+  [MAIN_CHANNELS.CANVAS_WRITE]: { request: CanvasWriteRequest; response: CanvasWriteResult };
+  [MAIN_CHANNELS.CANVAS_BRIEF_READ]: { request: { dir: string }; response: CanvasFileRead };
+  [MAIN_CHANNELS.CANVAS_BRIEF_WRITE]: { request: CanvasWriteRequest; response: CanvasWriteResult };
+  [MAIN_CHANNELS.CANVAS_SAVE_IMAGE]: { request: CanvasSaveImageRequest; response: CanvasSaveImageResult };
+  [MAIN_CHANNELS.CANVAS_THUMBNAIL]: { request: CanvasThumbnailRequest; response: CanvasThumbnail };
+  [MAIN_CHANNELS.CANVAS_LINK_PREVIEW]: { request: { url: string }; response: CanvasLinkPreview };
+  [MAIN_CHANNELS.CANVAS_OPEN_FILE]: { request: { path: string }; response: CanvasOpenFileResult };
+  // One status per path, in the order asked.
+  [MAIN_CHANNELS.CANVAS_FILE_STATUS]: { request: { paths: string[] }; response: CanvasFileStatus[] };
   // Where the agent chat host listens (`ws://127.0.0.1:PORT/?token=…`); null
   // while it is starting or restarting. The only desktop IPC the chat uses.
   [MAIN_CHANNELS.AGENT_CHAT_ENDPOINT]: {

@@ -11,6 +11,66 @@ export type { EditingSkill, EditingStyle } from "./editing-skills";
 export { BRIEF_BEATS, BRIEF_FILE, BRIEF_MARKER, BRIEF_VERSION, SHOT_PLAN_COLUMNS, beatKind, formatScriptLine, formatScriptLines, parseBrief, parseNotes, parseScript, parseTargetSeconds, replaceScript, splitSentences } from "./brief";
 export type { Brief, BriefBeat, BriefGoal, BriefNotes, BriefScriptLine } from "./brief";
 export {
+  CANVAS_COLORS,
+  CANVAS_COORD_MAX,
+  CANVAS_EXTENT_MAX,
+  CANVAS_FILE,
+  CANVAS_ITEM_TYPES,
+  CANVAS_MAX_BYTES,
+  CANVAS_MAX_ITEMS,
+  CANVAS_URL_MAX,
+  CANVAS_VERSION,
+  CanvasColorSchema,
+  CanvasFileItemSchema,
+  CanvasItemIdSchema,
+  CanvasItemSchema,
+  CanvasLinkSchema,
+  CanvasNoteSchema,
+  CanvasPathSchema,
+  CanvasSectionSchema,
+  CanvasWebUrlSchema,
+  FILE_KINDS,
+  FileKindSchema,
+  isSafeWebUrl,
+  kindOfPath,
+  newItemId,
+  parseCanvas,
+  relativizePath,
+  resolveItemPath,
+  serializeCanvas,
+} from "./canvas";
+export type {
+  CanvasColor,
+  CanvasFile,
+  CanvasFileItem,
+  CanvasItem,
+  CanvasItemBase,
+  CanvasItemType,
+  CanvasLink,
+  CanvasNote,
+  CanvasParseResult,
+  CanvasSection,
+  FileKind,
+  SerializeCanvasOptions,
+} from "./canvas";
+export { applyPatch, describeCanvasPatch, diffCanvas, emptyPatch, invertPatch, isEmptyPatch, merge3, patchTouchedIds, rebasePatchInverse } from "./canvas-merge";
+export type { CanvasFieldChange, CanvasItemChange, CanvasPatch } from "./canvas-merge";
+export {
+  CANVAS_GAP,
+  CANVAS_SECTION_HEADER,
+  CANVAS_SECTION_PADDING,
+  boundsOf,
+  containsRect,
+  defaultSize,
+  gridLayout,
+  gridSize,
+  itemsInSection,
+  placeNew,
+  rectsOverlap,
+  sectionOf,
+} from "./canvas-layout";
+export type { CanvasPoint, CanvasRect, CanvasSize, GridOptions, PlaceOptions } from "./canvas-layout";
+export {
   DEFAULT_STALE_PHRASES,
   SCRIPT_LINT_CODES,
   SCRIPT_LINT_DEFAULT_WPM,
@@ -71,6 +131,18 @@ export type { AnalyzeDepth, AnalyzeFocus } from "./tools/analyze";
 export { SEGMENT_DEFAULT_WAIT_SECONDS, SEGMENT_MAX_WAIT_SECONDS, flattenSegmentJob, segmentRequest } from "./tools/segment";
 export type { SegmentAnswer } from "./tools/segment";
 export { CONTEXT_JOB_LIMIT } from "./tools/context";
+export {
+  CANVAS_ACTIONS_NEEDING_REVISION,
+  CANVAS_EDIT_ACTIONS,
+  CANVAS_EDIT_MAX_ACTIONS,
+  CANVAS_NOTE_MAX,
+  CANVAS_READ_DEFAULT_LIMIT,
+  CANVAS_READ_MAX_LIMIT,
+  CANVAS_TITLE_MAX,
+  CanvasEditAction,
+  CanvasReadItem,
+  CanvasRevision,
+} from "./tools/canvas";
 export { ISSUE_LOG_TAIL } from "./tools/report";
 export { LOG_TAIL, LOG_MESSAGE_MAX } from "./tools/logs";
 export { FONT_LIMIT } from "./tools/fonts";

@@ -115,6 +115,15 @@ describe("context", () => {
     ).toBe(true);
     expect(context.output.safeParse({ rootDir: "/p", projectDir: "/p/a" }).success).toBe(false);
   });
+
+  it("says whether the user is on the planning Canvas or in the editor", () => {
+    const base = { rootDir: "/p", currentTime: null, fontFamilies: [] };
+    expect(context.output.safeParse({ ...base, view: "canvas", projectDir: "/p/a" }).success).toBe(true);
+    expect(context.output.safeParse({ ...base, view: "editor", projectDir: "/p/a" }).success).toBe(true);
+    expect(context.output.safeParse({ ...base, view: null, projectDir: null }).success).toBe(true);
+    expect(context.output.safeParse({ ...base, view: "board", projectDir: "/p/a" }).success).toBe(false);
+    expect(context.description).toMatch(/ask first/);
+  });
 });
 
 describe("transcribe", () => {

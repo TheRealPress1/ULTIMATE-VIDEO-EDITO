@@ -22,6 +22,7 @@ import { PurchaseSuccess } from '@/components/purchase-success';
 import { ScreenTooSmall } from '@/components/screen-too-small';
 import { UnsupportedBrowser } from '@/components/unsupported-browser';
 import { ProjectPage } from '@/pages/project';
+import { ProjectCanvasPage } from '@/pages/project-canvas';
 import { LoginPage } from '@/pages/login';
 import { AuthCallbackPage } from '@/pages/auth-callback';
 import { NotFoundPage } from '@/pages/not-found';
@@ -124,6 +125,7 @@ function App() {
       <Route path="/auth/callback" component={AuthCallbackPage} />
       <Route path="/" component={() => <AuthGate><DashboardPage /></AuthGate>} />
       <Route path="/projects/*ref" component={() => <AuthGate><ProjectPage /></AuthGate>} />
+      <Route path="/canvas/*ref" component={() => <AuthGate><ProjectCanvasPage /></AuthGate>} />
       <Route path="*404" component={NotFoundPage} />
     </RouterComponent>
   );

@@ -11,6 +11,7 @@ vi.mock("../local/jobs", () => ({ localJobRows: mocks.local }));
 vi.mock("./analyze", () => ({ analyzeJobRows: mocks.analyze }));
 
 import { context } from "./context";
+import { setCanvasSession } from "../canvas-session-slot";
 import type { ToolContext } from "../handler";
 
 describe("context jobs", () => {
@@ -28,5 +29,38 @@ describe("context jobs", () => {
     const open = await context({}, { signal: new AbortController().signal, session: () => ({ world, project: { dir: () => "/p" } }) } as unknown as ToolContext);
     expect(open).toMatchObject({ projectDir: "/p", currentTime: null, fontFamilies: ["Inter"] });
     expect(open.jobs).toHaveLength(3);
+  });
+});
+
+describe("context view", () => {
+  const signal = new AbortController().signal;
+  const editorOn = (dir: string) => ({ signal, session: () => ({ world: { get: () => undefined }, project: { dir: () => dir } }) }) as unknown as ToolContext;
+  const nothing = { signal, session: () => null } as unknown as ToolContext;
+
+  it("says the user is on the planning Canvas, with its project folder, when only the Canvas is mounted", async () => {
+    mocks.local.mockReturnValue([]);
+    mocks.analyze.mockReturnValue([]);
+    const clear = setCanvasSession({ dir: () => "/projects/nike", projectId: "nike" });
+    try {
+      expect(await context({}, nothing)).toMatchObject({ view: "canvas", projectDir: "/projects/nike", currentTime: null, fontFamilies: [] });
+      // An editor still mounted for the same project reports its world; one for another project does not.
+      expect(await context({}, editorOn("/projects/nike"))).toMatchObject({ view: "canvas", projectDir: "/projects/nike", fontFamilies: ["Inter"] });
+      expect(await context({}, editorOn("/projects/other"))).toMatchObject({ view: "canvas", projectDir: "/projects/nike", fontFamilies: [] });
+    } finally {
+      clear();
+    }
+    expect(await context({}, editorOn("/p"))).toMatchObject({ view: "editor", projectDir: "/p" });
+    expect(await context({}, nothing)).toMatchObject({ view: null, projectDir: null });
+  });
+
+  it("reports no folder while the Canvas's draft is moving", async () => {
+    mocks.local.mockReturnValue([]);
+    mocks.analyze.mockReturnValue([]);
+    const clear = setCanvasSession({ dir: () => "", projectId: "draft" });
+    try {
+      expect(await context({}, nothing)).toMatchObject({ view: "canvas", projectDir: null });
+    } finally {
+      clear();
+    }
   });
 });

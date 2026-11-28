@@ -7,10 +7,11 @@
 // The panel is a view over the module-level store; it can be unmounted
 // (tab switch, page change) without touching a running turn.
 
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { toast } from "somoto";
 
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { useProject } from "@/context/project";
 import { downloadDesktopApp } from "@/lib/desktop-app";
 
@@ -18,6 +19,7 @@ import type { ModelRef } from "@diffusionstudio/agent-chat";
 
 import { attachmentPaths } from "./attachments";
 import { Composer } from "./composer";
+import { chipKeyOf, contextToSend, keepHidden, visibleChip, type TurnContext } from "./context-chip";
 import { EditReview } from "./edit-review";
 import { HeaderActions } from "./header-actions";
 import { QuestionCard } from "./question-card";
@@ -48,7 +50,21 @@ import {
 } from "./store";
 import { Transcript } from "./transcript";
 
-export function ChatPanel() {
+export type ChatPanelProps = {
+  /**
+   * What the agent should know about where the user is this turn, read when
+   * a message is sent: `text` goes to the model with the message (never into
+   * the transcript, at most TURN_CONTEXT_MAX characters); `chip` is a short
+   * label shown above the composer for it ("About: interview_02.mov"),
+   * which the user can remove for the next message: then only `base` (the
+   * context without the selection) is sent, until `key` (what the chip is
+   * about, without the ticking time in its label) changes. The editor and
+   * the Canvas page each pass their own.
+   */
+  turnContext?: () => TurnContext | undefined;
+};
+
+export function ChatPanel(props: ChatPanelProps) {
   const project = useProject();
   ensureConnected();
 
@@ -85,6 +101,15 @@ export function ChatPanel() {
 
   const [sendCount, setSendCount] = createSignal(0);
 
+  // The key of the chip the user removed, or of the one the last message
+  // went with: hidden until the selection changes.
+  const [hiddenChip, setHiddenChip] = createSignal<string | null>(null);
+  createEffect(() => {
+    const kept = keepHidden(props.turnContext?.(), untrack(hiddenChip));
+    if (kept !== untrack(hiddenChip)) setHiddenChip(kept);
+  });
+  const chip = createMemo(() => visibleChip(props.turnContext?.(), hiddenChip()));
+
   const handleModel = (ref: ModelRef) => {
     setStoredModel(ref);
     const chat = summary();
@@ -106,7 +131,12 @@ export function ChatPanel() {
     const { text, attachments } = current();
     if (!ref || (!text.trim() && attachments.length === 0)) return;
     const sendKey = key();
+    const turn = props.turnContext?.();
+    const hidden = hiddenChip();
+    const context = contextToSend(turn, hidden);
     clearDraft(sendKey);
+    // Sent with this message: the next one is not about it unless the selection changes.
+    setHiddenChip(chipKeyOf(turn) ?? hidden);
     setSendCount((count) => count + 1);
     send({
       projectId: project.id(),
@@ -115,9 +145,11 @@ export function ChatPanel() {
       text,
       attachments: attachmentPaths(attachments),
       model: ref,
+      ...(context ? { context } : {}),
     }).catch((error: Error) => {
-      // Nothing typed is lost: the draft comes back with the error.
+      // Nothing typed is lost: the draft comes back with the error, and the chip with it.
       restoreDraft(sendKey, { text, attachments });
+      setHiddenChip(hidden);
       toast.error("Could not send", { description: error.message });
     });
   };
@@ -167,6 +199,29 @@ export function ChatPanel() {
       </Show>
 
       <EditReview projectId={project.id()} cwd={project.dir()} running={running()} updatedAt={summary()?.updatedAt} />
+
+      <Show when={chip()}>
+        {(label) => (
+          <div class="mx-4 mb-1.5 flex shrink-0">
+            <span
+              class="inline-flex h-6 max-w-full items-center gap-1 rounded-md border border-border bg-accent pl-1.5 pr-0.5 text-[11px] text-muted-foreground"
+              title={`${label()}: sent to the agent with your next message`}
+            >
+              <Icon name="context" class="size-3.5" />
+              <span class="truncate">{label()}</span>
+              <button
+                type="button"
+                onClick={() => setHiddenChip(chipKeyOf(props.turnContext?.()))}
+                aria-label="Don't send this with the next message"
+                title="Don't send this with the next message"
+                class="grid size-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"
+              >
+                <Icon name="close-remove-small" class="size-3.5" />
+              </button>
+            </span>
+          </div>
+        )}
+      </Show>
 
       <Composer
         text={current().text}

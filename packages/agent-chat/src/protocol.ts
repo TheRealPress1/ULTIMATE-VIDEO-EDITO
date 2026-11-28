@@ -133,6 +133,13 @@ export type MethodMap = {
       text: string;
       attachments?: string[];
       model: ModelRef;
+      /**
+       * Per-turn context for the model only: where the user is and what they
+       * have selected (the Canvas or the editor, the selected cards). The host
+       * adds it to what the harness gets and never to the transcript. At most
+       * TURN_CONTEXT_MAX characters.
+       */
+      context?: string;
     };
     result: { chatId: string };
   };
@@ -176,6 +183,9 @@ export type HostMsg =
 
 /** Title = first user message, whitespace-collapsed, truncated to 60 chars. */
 export const TITLE_MAX = 60;
+
+/** The longest `context` a turn may carry (see "turn.send"). */
+export const TURN_CONTEXT_MAX = 2000;
 
 export function titleFor(text: string): string {
   const collapsed = text.replace(/\s+/g, " ").trim();

@@ -7,6 +7,7 @@ import { isAbsoluteSource } from "@diffusionstudio/assets";
 import { DapiError } from "@diffusionstudio/dapi";
 import { MAIN_CHANNELS } from "@desktop/main-channels";
 import { mainBridge } from "@/lib/ipc";
+import { canvasSession } from "../canvas-session-slot";
 
 import type { Asset } from "@diffusionstudio/assets";
 import type { ToolOutput } from "@diffusionstudio/dapi";
@@ -89,6 +90,10 @@ function target(folder: string | undefined, ctx: ToolContext): { dir: string | n
   const session = ctx.session();
   if (!session) {
     if (folder && isAbsoluteFolder(folder)) return { dir: null, session: null, assertCurrent: () => { if (ctx.signal.aborted) throw canceled(); } };
+    // On a project's Canvas there is no library to import into, but the project is known: a folder
+    // under its assets/ gets the file, which the library takes in when the editor next opens.
+    const canvas = canvasSession()?.dir();
+    if (canvas) throw new DapiError("no-project", `The user is on this project's Canvas, where there is no media library to import into. Pass an absolute folder in the project, such as "${canvas}/assets/reference", then put the file on the Canvas with canvas_edit.`);
     // The same `no-project` error every project tool gives, which says how to open one.
     ctx.requireSession();
   }

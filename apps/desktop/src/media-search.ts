@@ -374,27 +374,17 @@ export class MediaSearchService {
   }
 
   private async thumbnail(start: string, signal: AbortSignal): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
-    let url = checkWebUrl(start);
-    for (let hop = 0; hop <= PREVIEW_REDIRECTS; hop++) {
-      await resolvePublic(hostOf(url), this.resolve);
-      const response = await this.fetch(url.href, { signal, headers: { "user-agent": this.userAgent, accept: "image/*" } });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        await response.body?.cancel().catch(() => {});
-        const location = response.headers.get("location");
-        if (!location) return null;
-        url = checkWebUrl(new URL(location, url));
-        continue;
-      }
-      if (!response.ok || Number(response.headers.get("content-length")) > PREVIEW_MAX) {
-        await response.body?.cancel().catch(() => {});
-        return null;
-      }
-      const bytes = await readCapped(response, PREVIEW_MAX);
-      if (!bytes) return null;
-      const sniffed = sniff(bytes.subarray(0, 4096));
-      return "mimeType" in sniffed && PREVIEW_TYPES.has(sniffed.mimeType) ? { bytes, mimeType: sniffed.mimeType } : null;
+    const fetched = await fetchPublic(start, { fetch: this.fetch, resolve: this.resolve, signal, headers: { "user-agent": this.userAgent, accept: "image/*" }, redirects: PREVIEW_REDIRECTS });
+    if (!fetched) return null;
+    const { response } = fetched;
+    if (!response.ok || Number(response.headers.get("content-length")) > PREVIEW_MAX) {
+      await response.body?.cancel().catch(() => {});
+      return null;
     }
-    return null;
+    const bytes = await readCapped(response, PREVIEW_MAX);
+    if (!bytes) return null;
+    const sniffed = sniff(bytes.subarray(0, 4096));
+    return "mimeType" in sniffed && PREVIEW_TYPES.has(sniffed.mimeType) ? { bytes, mimeType: sniffed.mimeType } : null;
   }
 }
 
@@ -402,8 +392,45 @@ function entriesOf(listing: Json): unknown[] {
   return Array.isArray(listing.entries) ? listing.entries : [];
 }
 
-/** A response's body, or null once it passes `max` bytes. */
-export async function readCapped(response: Response, max: number): Promise<Uint8Array | null> {
+export type PublicFetchOptions = {
+  fetch: WebFetch;
+  resolve: Resolve;
+  signal: AbortSignal;
+  headers: Record<string, string>;
+  /** The most redirects followed; one more gives null. */
+  redirects: number;
+};
+
+/**
+ * `start` fetched with its redirects followed by hand, every hop's URL and
+ * host checked public before it is asked (`pinnedFetch` checks the address
+ * again as it connects). Throws the reason when the first URL may not be
+ * fetched or a hop leads somewhere that may not; null, the redirect's body
+ * closed, when a redirect names no location or there are too many. The
+ * response is any other status, its body unread.
+ */
+export async function fetchPublic(start: string | URL, options: PublicFetchOptions): Promise<{ url: URL; response: Response } | null> {
+  let url = checkWebUrl(start);
+  for (let hop = 0; hop <= options.redirects; hop++) {
+    await resolvePublic(hostOf(url), options.resolve);
+    const response = await options.fetch(url.href, { signal: options.signal, headers: options.headers });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      const location = response.headers.get("location");
+      if (!location) return null;
+      url = checkWebUrl(new URL(location, url));
+      continue;
+    }
+    return { url, response };
+  }
+  return null;
+}
+
+/**
+ * A response's body, or null once it passes `max` bytes; with `truncate`,
+ * its first `max` bytes instead (a web page, whose head is what counts).
+ */
+export async function readCapped(response: Response, max: number, truncate = false): Promise<Uint8Array | null> {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const chunks: Uint8Array[] = [];
@@ -412,6 +439,12 @@ export async function readCapped(response: Response, max: number): Promise<Uint8
     for (;;) {
       const next = await reader.read();
       if (next.done) break;
+      if (size + next.value.byteLength > max && truncate) {
+        chunks.push(next.value.subarray(0, max - size));
+        size = max;
+        await reader.cancel().catch(() => {});
+        break;
+      }
       size += next.value.byteLength;
       if (size > max) {
         await reader.cancel().catch(() => {});

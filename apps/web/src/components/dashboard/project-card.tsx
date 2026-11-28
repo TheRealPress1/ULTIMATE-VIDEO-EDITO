@@ -249,7 +249,7 @@ export function DashboardProjectCard(props: DashboardProjectCardProps) {
  * unchecking the checked one takes it back to the top level. Mounts with the
  * menu, so the collections are read when it opens.
  */
-function MoveToMenu(props: { projects: ProjectRecord[] }) {
+export function MoveToMenu(props: { projects: ProjectRecord[] }) {
   const [collections] = createResource(listCollections, { initialValue: [] });
   // Checked only when every project is in it, so a mixed selection checks none.
   const isIn = (id: string) => props.projects.every((project) => project.collectionId === id);

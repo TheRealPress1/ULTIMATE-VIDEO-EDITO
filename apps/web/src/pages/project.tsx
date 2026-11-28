@@ -48,7 +48,7 @@ export function ProjectPage() {
   return (
     /** keyed so the engine provider is remounted when the project changes. */
     <Show when={!project.loading}>
-      <Show when={project()} keyed fallback={<Navigate href="/" />}>
+      <Show when={project()} keyed fallback={<Navigate href="/" state={{ missing: ref() }} />}>
         {(found) => (
           <ProjectProvider project={found}>
             <EngineProvider projectId={found.id}>

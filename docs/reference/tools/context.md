@@ -1,6 +1,6 @@
 # context
 
-Report the current app context: the folder new projects are created in (always reported), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds.
+Report the current app context: the folder new projects are created in (always reported), where the user is (the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds.
 
 | | |
 | --- | --- |
@@ -23,7 +23,8 @@ One JSON object:
 ```ts
 {
   rootDir:      string | null;   // absolute folder the last project was saved to; null until one has been saved
-  projectDir:   string | null;   // absolute open project folder — where the JSX being edited lives; null when none is open
+  view:         "canvas" | "editor" | null;   // where the user is: the project's planning Canvas, the editor (Edit or Board), or neither
+  projectDir:   string | null;   // absolute open project folder — on its Canvas or in the editor; null when none is open
   currentTime:  number | null;   // playhead in the active scene, in seconds; null if no scene is active
   fontFamilies: string[];        // families registered in the running world, valid as `fontFamily`
   jobs: Array<{                  // background jobs, running ones first (at most 20)
@@ -40,7 +41,11 @@ One JSON object:
 }
 ```
 
-With no project open (the app sits at the dashboard) the report is just `{ rootDir, projectDir: null }` and the jobs: there is no playhead, no world, and no fonts to speak of. Open one with [`open`](./open.md).
+With no project open (the app sits at the dashboard) the report is just `{ rootDir, view: null, projectDir: null }` and the jobs: there is no playhead, no world, and no fonts to speak of. Open one with [`open`](./open.md).
+
+On a project's planning Canvas (`view: "canvas"`), `projectDir` is that project, but there is no world either: `currentTime` is null and `fontFamilies` empty, and the editor tools answer that they need the Edit workspace. [`canvas_read`](./canvas-read.md) and [`canvas_edit`](./canvas-edit.md) work there, as do the inspection tools with absolute paths. [`open`](./open.md) takes the user from their Canvas to the editor, so ask them first.
+
+The user can also open the Canvas from the editor's Canvas tab. The editor then keeps running under it, so `view` is still `"canvas"` but `currentTime` and `fontFamilies` are the editor's, and the editor tools work on the timeline the user cannot see. Say what you changed there: it shows when they go back to Edit.
 
 `jobs` lists the work running in the background: mask tracks started with [`segment`](./segment.md) (or `generate`'s `sam-2.1`) and long [`analyze`](./analyze.md) runs, plus those that ended in the last ten minutes. They live in the app until it reloads. A row says where a job stands; the job's own tool says what it made.
 

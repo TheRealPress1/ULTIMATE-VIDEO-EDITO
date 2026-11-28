@@ -19,6 +19,7 @@ import { BAR_SLOT_CLASS } from "./toolbar-slot";
 
 import type { Entity } from "koota";
 import type { JSX } from "solid-js";
+import { engineInputSuspended } from "@/engine/input/suspend";
 
 export function ActionBar(props: { class?: string; children: JSX.Element }) {
   const { toolbarSlot } = useLayout();
@@ -55,7 +56,8 @@ export function isBarKey(event: KeyboardEvent): boolean {
  */
 export function useBarKey(matches: (event: KeyboardEvent) => boolean, handler: () => void): void {
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!matches(event) || !isBarKey(event)) return;
+    // Not while the project's Canvas covers the editor: the selection they act on is out of sight.
+    if (!matches(event) || !isBarKey(event) || engineInputSuspended()) return;
     event.preventDefault();
     event.stopPropagation();
     handler();

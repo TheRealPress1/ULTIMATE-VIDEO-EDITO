@@ -8,10 +8,13 @@ import { Command as CommandPrimitive, defaultFilter } from "cmdk-solid";
 import { Icon } from "@/components/ui/icon";
 import { cx } from "@/lib/cva";
 import { SECTIONS, useCommands } from "@/context/commands";
+import { engineInputSuspended } from "@/engine/input/suspend";
+import { isOffered } from "./palette-data";
 
 import type { LayerSection, LayeredCommand, RegisteredCommand } from "@/context/commands";
 
-const offered = (command: RegisteredCommand) => command.palette !== false && (command.available?.() ?? true);
+// Over the project's Canvas, not the editor's commands: they would act out of sight.
+const offered = (command: RegisteredCommand) => isOffered(command, engineInputSuspended());
 
 /**
  * The least score a match needs to be listed. cmdk matches letters anywhere

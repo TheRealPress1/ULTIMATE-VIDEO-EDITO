@@ -16,8 +16,8 @@ import { CheckpointStore, type Checkpoint } from "./checkpoints";
 import { ChatFolderStore, ChatFolderError } from "./chat-folders";
 
 import { isPersistedEvent, reduce } from "../reduce";
-import { HARNESS_IDS, HARNESS_LABELS, isHarnessId, titleFor } from "../protocol";
-import { withAttachments, chatInstructions, instructionsHash, withRefreshedInstructions } from "./harness";
+import { HARNESS_IDS, HARNESS_LABELS, TURN_CONTEXT_MAX, isHarnessId, titleFor } from "../protocol";
+import { withAttachments, chatInstructions, instructionsHash, withRefreshedInstructions, withTurnContext } from "./harness";
 
 import type {
   ChatEvent,
@@ -552,6 +552,7 @@ export class AgentHost {
     const model = validateModel(params.model);
     const attachments = Array.isArray(params.attachments) ? params.attachments.filter((a): a is string => typeof a === "string") : [];
     if (!text.trim() && attachments.length === 0) throw new HostError("bad-request", "Nothing to send");
+    const context = turnContext(params.context);
 
     let chat: Chat;
     if (params.chatId) {
@@ -620,7 +621,8 @@ export class AgentHost {
     emit({ type: "chat.updated", chat: this.summary(chat) });
     emit({ type: "turn.started", turnId, model: model.model, user });
 
-    void this.runTurn(chat, turnId, withAttachments(text, attachments), model.model, emit, checkpoint).catch((error: Error) => {
+    // The context reaches the model only: the user item above keeps the words as typed.
+    void this.runTurn(chat, turnId, withTurnContext(withAttachments(text, attachments), context), model.model, emit, checkpoint).catch((error: Error) => {
       this.log(`turn failed to settle: ${error.message}`);
     }).finally(() => {
       this.busyProjects.delete(projectId);
@@ -871,6 +873,14 @@ function requireString(record: object, key: string): string {
   const value = (record as Record<string, unknown>)[key];
   if (typeof value !== "string" || !value) throw new HostError("bad-request", `Missing ${key}`);
   return value;
+}
+
+/** A turn's model-only context (see "turn.send"): text of at most TURN_CONTEXT_MAX characters, or nothing. */
+function turnContext(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new HostError("bad-request", "The turn's context must be text");
+  if (value.length > TURN_CONTEXT_MAX) throw new HostError("bad-request", `The turn's context is ${value.length} characters; at most ${TURN_CONTEXT_MAX} are sent`);
+  return value.trim() || undefined;
 }
 
 function validateModel(value: unknown): ModelRef {

@@ -280,3 +280,30 @@ export function sharedMedia(html: string, page: URL, prefer: "image" | "video" =
     .find((value) => value);
   return { candidates: [...candidates], ...(title ? { title: title.slice(0, 200) } : {}) };
 }
+
+const DESCRIPTION_KEYS = ["og:description", "twitter:description", "description"];
+const SITE_KEYS = ["og:site_name", "application-name"];
+const DESCRIPTION_MAX = 500;
+const SITE_MAX = 100;
+
+/**
+ * What a page says about itself beyond its title and picture, for a link
+ * card: its share description and site name, one clean line each. Read with
+ * the same single pass over the page's tags as `sharedMedia`.
+ */
+export function pageDetails(html: string): { description?: string; site?: string } {
+  const head = html.slice(0, 2 * 1024 * 1024);
+  const meta = new Map<string, string>();
+  for (const { name, tag } of tags(head)) {
+    if (name !== "meta") continue;
+    const attrs = attributes(tag);
+    const key = (attrs.get("property") ?? attrs.get("name") ?? "").toLowerCase();
+    const content = attrs.get("content");
+    if (content && !meta.has(key) && (DESCRIPTION_KEYS.includes(key) || SITE_KEYS.includes(key))) meta.set(key, content);
+  }
+  const first = (keys: string[], max: number) =>
+    keys.map((key) => meta.get(key)?.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).find((value) => value)?.slice(0, max);
+  const description = first(DESCRIPTION_KEYS, DESCRIPTION_MAX);
+  const site = first(SITE_KEYS, SITE_MAX);
+  return { ...(description ? { description } : {}), ...(site ? { site } : {}) };
+}

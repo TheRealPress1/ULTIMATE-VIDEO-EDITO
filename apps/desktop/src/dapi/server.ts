@@ -10,6 +10,7 @@ import { instructions } from "./docs";
 import { guardToolOutputs } from "./output-policy";
 import { RendererCalls } from "./renderer-calls";
 import { serveCatalog } from "./tools-session";
+import { canvasToolDeps } from "./handlers/canvas";
 
 import type { TrackProps } from "@diffusionstudio/api-contract";
 import type { LogEntry } from "@diffusionstudio/dapi";
@@ -18,6 +19,7 @@ import type { WritePolicy } from "./output-policy";
 import type { RendererHost } from "./renderer-calls";
 import type { EditingStyleStore } from "../editing-style";
 import type { AudioCatalogStore } from "../audio-catalog";
+import type { CanvasServices } from "../canvas-ipc";
 
 /**
  * The name the server introduces itself with, and so the namespace an agent
@@ -45,6 +47,13 @@ export type DapiServerDeps = {
     /** Keeps the window from idling out while a call runs; returns the release. */
     hold(): () => void;
   };
+  /**
+   * What main runs the Canvas page on (canvas-ipc.ts `canvasServices`), for
+   * `canvas_read` and `canvas_edit` to share its file queue and link-preview
+   * cache. Asked per call: main sets it up once the app is ready, after the
+   * server exists. Without it, or before then, they answer `unsupported`.
+   */
+  canvas?: () => CanvasServices;
   /** The staged docs: INSTRUCTIONS.md, their path, and the skill headers, all for every session. Null when not staged. */
   docsDir: string | null;
   /** Told about every finished call, as `tool_called` analytics props. */
@@ -149,8 +158,17 @@ export class DapiServer {
     return { project: this.deps.window.lastProject(), pinned: this.deps.window.projectRoot() };
   }
 
+  private canvasTools(): MainContext["canvas"] {
+    try {
+      const services = this.deps.canvas?.();
+      return services ? canvasToolDeps(services) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private runInMain(name: MainToolName, args: unknown, signal: AbortSignal): Promise<unknown> {
-    const ctx: MainContext = { signal, logs: this.deps.logs, version: this.deps.version, project: () => this.deps.window.lastProject(), window: this.deps.window, docsDir: this.deps.docsDir, editingStyle: this.deps.editingStyle, audioCatalog: this.deps.audioCatalog, agentMemoryFile: this.deps.agentMemoryFile, agentSkillsDir: this.deps.agentSkillsDir };
+    const ctx: MainContext = { signal, logs: this.deps.logs, version: this.deps.version, project: () => this.deps.window.lastProject(), projectRoot: () => this.deps.window.projectRoot(), canvas: this.canvasTools(), window: this.deps.window, docsDir: this.deps.docsDir, editingStyle: this.deps.editingStyle, audioCatalog: this.deps.audioCatalog, agentMemoryFile: this.deps.agentMemoryFile, agentSkillsDir: this.deps.agentSkillsDir };
     // Each handler takes its own parsed args; the map's union type cannot
     // express that pairing, so the call site widens.
     return (mainHandlers[name] as (args: unknown, ctx: MainContext) => Promise<unknown>)(args, ctx);

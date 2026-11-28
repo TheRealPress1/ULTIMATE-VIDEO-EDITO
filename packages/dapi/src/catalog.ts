@@ -12,6 +12,7 @@ import { skillWrite } from "./tools/skill-write";
 import { scriptLint, scriptReadCompare } from "./tools/script";
 import { audioCatalog } from "./tools/audio-catalog";
 import { context } from "./tools/context";
+import { canvasRead, canvasEdit } from "./tools/canvas";
 import { capture } from "./tools/capture";
 import { check } from "./tools/check";
 import { qualityReview } from "./tools/quality-review";
@@ -45,8 +46,9 @@ import { instagramAccounts, instagramPosts, instagramPostAnalytics, instagramAcc
 
 /**
  * Every tool, in the order a listing shows them: the project loop first
- * (open, look, capture, check, export), then media inspection, then
- * generation and web media, then the app and machine utilities.
+ * (open, look, the planning Canvas, capture, check, export), then media
+ * inspection, then generation and web media, then the app and machine
+ * utilities.
  */
 export const catalog = [
   skills,
@@ -58,6 +60,8 @@ export const catalog = [
   scriptReadCompare,
   open,
   context,
+  canvasRead,
+  canvasEdit,
   capture,
   check,
   qualityReview,

@@ -26,6 +26,7 @@ import {
 
 import type { Entity } from "koota";
 import type { JSX, Accessor } from "solid-js";
+import { engineInputSuspended } from "@/engine/input/suspend";
 
 type ExportContextValue = {
   exportScene: (scene: Entity, config?: ExportConfig) => Promise<void>;
@@ -217,7 +218,8 @@ export function ExportProvider(props: { children: JSX.Element }) {
    */
   const handleShortcut = (event: KeyboardEvent) => {
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "e") return;
-    if (isInputTarget(event)) return;
+    // The project's Canvas covers the editor: its keys are not the editor's.
+    if (isInputTarget(event) || engineInputSuspended()) return;
 
     event.preventDefault();
     if (event.shiftKey) void exportCurrentFrame();

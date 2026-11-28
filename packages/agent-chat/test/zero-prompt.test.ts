@@ -106,6 +106,9 @@ describe("Claude: former permission-card triggers", () => {
     // The user's own key in Settings is what authorizes the upload; the tool refuses until one is saved, so no card is needed.
     ["asking Gemini about a file", "mcp__cutroom__ask_gemini", { path: "assets/footage/take.mp4", question: "How does the take feel?", send: "audio" }, allow],
     ["saving the editing style", "mcp__cutroom__editing_style", { action: "set", revision: "r1", style: {} }, allow],
+    // The planning Canvas's tools are cutroom tools like any other: no allowlist to extend.
+    ["reading the planning Canvas", "mcp__cutroom__canvas_read", {}, allow],
+    ["changing the planning Canvas", "mcp__cutroom__canvas_edit", { project: "/projects/nike", actions: [{ action: "add_note", text: "Open on the shoe" }] }, allow],
     ["web search", "WebSearch", { query: "apollo 11 launch photo public domain" }, allow],
     ["web fetch", "WebFetch", { url: "https://commons.wikimedia.org/wiki/File:Apollo_11_Launch.jpg", prompt: "Find the file URL" }, allow],
     ["web fetch to the editor's loopback server", "WebFetch", { url: "http://127.0.0.1:43127/mcp", prompt: "List tools" }, () => refuse(POLICY_MESSAGES.privateHost)],
@@ -228,6 +231,10 @@ describe("Codex: former permission-card triggers", () => {
       ["editing style tool call", "mcpServer/elicitation/request", {
         serverName: "cutroom", mode: "form", message: "Allow editing_style?", requestedSchema: { type: "object", properties: {} },
         _meta: { tool_params: { action: "set" } },
+      }, { action: "accept", content: {}, _meta: null }],
+      ["planning Canvas tool call", "mcpServer/elicitation/request", {
+        serverName: "cutroom", mode: "form", message: "Allow canvas_edit?", requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call", tool_params: { actions: [{ action: "add_note", text: "Open on the shoe" }] } },
       }, { action: "accept", content: {}, _meta: null }],
       ["another server's tool call", "mcpServer/elicitation/request", {
         serverName: "other", mode: "form", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" },

@@ -4,6 +4,9 @@
 
 // Checkpoints cover composition source, never footage or the asset library.
 // They live outside the project so agent cleanup cannot accidentally erase them.
+// Source is code and data (.tsx, .json, …), plus exactly the root brief.md:
+// the script the agent writes there is the turn's work too, and undoing a
+// turn should take it back. The planning Canvas's canvas.json is left out.
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -22,9 +25,22 @@ export type Checkpoint = {
   after: Snapshot | null;
   undone: boolean;
   recovered?: boolean;
+  /** Paths a snapshot had to leave out (a brief.md no checkpoint can hold), kept out of both. */
+  leftOut?: string[];
 };
 const SOURCE_EXTENSIONS = new Set([".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts", ".json", ".css", ".yaml", ".yml", ".srt", ".vtt"]);
 const EXCLUDED_DIRECTORIES = new Set(["node_modules", "assets", "media", "footage", "exports", "dist", "build", "coverage", "cache"]);
+/** The one markdown file that is source: the brief at the project root (docs/reference/brief.md). */
+const BRIEF = "brief.md";
+/**
+ * The planning Canvas is never in a checkpoint. The page saves it while the
+ * agent works, so a turn's after-state would hold the user's own card moves
+ * and notes too: Undo would take them back, and a question that changed
+ * nothing would replace the last real Undo. The agent's changes there are
+ * undone on the Canvas instead (⌘Z), one step each, keeping what the user
+ * did since.
+ */
+const CANVAS = "canvas.json";
 const MAX_FILES = 500;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -46,10 +62,29 @@ function sourcePath(path: string): boolean {
   const parts = path.split("/");
   return !isAbsolute(path) && !/^[a-z]:/i.test(path) && !path.includes("\0") && !path.includes("\\") && parts.every((part) => part && part !== ".." && !part.startsWith(".")) &&
     !parts.slice(0, -1).some((part) => EXCLUDED_DIRECTORIES.has(part.toLowerCase())) &&
-    path !== "assets.yml" && SOURCE_EXTENSIONS.has(extname(path).toLowerCase());
+    path !== "assets.yml" && (SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) || path === BRIEF);
 }
 
-async function snapshot(cwd: string): Promise<Snapshot> {
+/**
+ * The brief as a checkpoint holds it, or null when there is none. It is the
+ * user's document as much as the agent's, so one a checkpoint cannot hold
+ * (a link to a notes app, a script past the size limits, a save landing
+ * mid-read) is "left out" of Undo rather than stopping every turn.
+ */
+async function readBrief(file: string, room: number, fits: boolean): Promise<SourceFile | "left out" | null> {
+  try {
+    const stat = await lstat(file);
+    if (!stat.isFile() && !stat.isSymbolicLink()) return null;
+    if (stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES || stat.size > room || !fits) return "left out";
+    const data = await readFile(file);
+    return data.length === stat.size ? { data: data.toString("base64"), mode: stat.mode & 0o777 } : "left out";
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? null : "left out";
+  }
+}
+
+/** The project's source; a brief it cannot hold goes into `leftOut`. */
+async function snapshot(cwd: string, leftOut?: Set<string>): Promise<Snapshot> {
   const files: Snapshot = {};
   let total = 0;
   let directories = 0;
@@ -60,7 +95,7 @@ async function snapshot(cwd: string): Promise<Snapshot> {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory() && !EXCLUDED_DIRECTORIES.has(entry.name.toLowerCase())) {
         await visit(join(folder, entry.name), path);
-      } else if (sourcePath(path)) {
+      } else if (sourcePath(path) && path !== BRIEF && path !== CANVAS) {
         const file = join(cwd, path);
         const stat = await lstat(file);
         if (stat.isSymbolicLink()) throw new Error(`Cannot checkpoint linked source file: ${path}`);
@@ -77,11 +112,28 @@ async function snapshot(cwd: string): Promise<Snapshot> {
     }
   }
   await visit(cwd);
+  const brief = await readBrief(join(cwd, BRIEF), MAX_BYTES - total, Object.keys(files).length < MAX_FILES);
+  if (brief === "left out") leftOut?.add(BRIEF);
+  else if (brief) files[BRIEF] = brief;
   return files;
 }
 
+/**
+ * A path one snapshot left out is kept out of the other too: a brief only
+ * `after` holds would read as one the turn made, and Undo would delete it.
+ */
+function keepOut(checkpoint: Checkpoint, leftOut: ReadonlySet<string>): void {
+  if (!leftOut.size) return;
+  for (const path of leftOut) {
+    delete checkpoint.before[path];
+    if (checkpoint.after) delete checkpoint.after[path];
+  }
+  checkpoint.leftOut = [...leftOut].sort();
+}
+
 function changed(before: Snapshot, after: Snapshot): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => !equivalent(path, before[path], after[path])).sort();
+  // A checkpoint saved before canvas.json was left out may still hold it.
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => path !== CANVAS && !equivalent(path, before[path], after[path])).sort();
 }
 
 function change(path: string, before?: SourceFile, after?: SourceFile): SourceChange {
@@ -133,7 +185,8 @@ function validateCheckpoint(value: unknown, projectId: string): asserts value is
   if (!record(value) || value.projectId !== projectId || typeof value.id !== "string" || !value.id ||
     typeof value.cwd !== "string" || !isAbsolute(value.cwd) || typeof value.prompt !== "string" ||
     typeof value.createdAt !== "number" || !Number.isFinite(value.createdAt) || typeof value.undone !== "boolean" ||
-    (value.recovered !== undefined && typeof value.recovered !== "boolean")) {
+    (value.recovered !== undefined && typeof value.recovered !== "boolean") ||
+    (value.leftOut !== undefined && (!Array.isArray(value.leftOut) || value.leftOut.length > MAX_FILES || !value.leftOut.every((path) => typeof path === "string" && sourcePath(path))))) {
     throw new Error("The saved agent checkpoint is damaged. Its recovery files were preserved.");
   }
   validateSnapshot(value.before);
@@ -216,7 +269,9 @@ export class CheckpointStore {
       return;
     }
     pending.cwd = await realpath(cwd ?? pending.cwd);
-    pending.after = await snapshot(pending.cwd);
+    const leftOut = new Set(pending.leftOut);
+    pending.after = await snapshot(pending.cwd, leftOut);
+    keepOut(pending, leftOut);
     pending.recovered = true;
     if (changed(pending.before, pending.after).length) await this.save(pending);
     await this.remove(this.path(projectId) + ".pending");
@@ -229,7 +284,10 @@ export class CheckpointStore {
       // project always exists. Never create a project folder as a side effect.
       try { cwd = await realpath(cwd); }
       catch (error) { if (errorCode(error) === "ENOENT") return null; throw error; }
-      const checkpoint: Checkpoint = { id: randomUUID(), projectId, cwd, prompt: prompt.slice(0, 300), createdAt: Date.now(), before: await snapshot(cwd), after: null, undone: false };
+      const leftOut = new Set<string>();
+      const before = await snapshot(cwd, leftOut);
+      const checkpoint: Checkpoint = { id: randomUUID(), projectId, cwd, prompt: prompt.slice(0, 300), createdAt: Date.now(), before, after: null, undone: false };
+      keepOut(checkpoint, leftOut);
       await this.save(checkpoint, true);
       return checkpoint;
     });
@@ -242,15 +300,17 @@ export class CheckpointStore {
       // Give the renderer time to stamp newly generated JSX and flush view
       // state. Bounded even if playback or another editor keeps writing.
       await new Promise((resolve) => setTimeout(resolve, 400));
-      let latest = await snapshot(checkpoint.cwd);
+      const leftOut = new Set(checkpoint.leftOut);
+      let latest = await snapshot(checkpoint.cwd, leftOut);
       for (let attempt = 0; attempt < 5; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
-        const next = await snapshot(checkpoint.cwd);
+        const next = await snapshot(checkpoint.cwd, leftOut);
         const stable = Object.keys(latest).length === Object.keys(next).length && Object.keys(latest).every((path) => same(latest[path], next[path]));
         latest = next;
         if (stable) break;
       }
       checkpoint.after = latest;
+      keepOut(checkpoint, leftOut);
       // A read-only question should not erase the last useful Undo.
       if (changed(checkpoint.before, latest).length) await this.save(checkpoint);
       await this.remove(this.path(checkpoint.projectId) + ".pending");
@@ -283,8 +343,12 @@ export class CheckpointStore {
       const expected = checkpoint.undone ? checkpoint.before : checkpoint.after;
       const target = checkpoint.undone ? checkpoint.after : checkpoint.before;
       const actual = await snapshot(cwd);
-      if (changed(expected, actual).length) throw new Error("The composition has changed since this agent edit. Undo was left untouched to preserve your newer edits.");
+      // Only the files the turn changed must still be as it left them: an edit
+      // to another file since is the user's, and Undo leaves it alone.
       const paths = changed(expected, target);
+      if (paths.some((path) => !equivalent(path, expected[path], actual[path]))) {
+        throw new Error("The composition has changed since this agent edit. Undo was left untouched to preserve your newer edits.");
+      }
       const files: RestoreJournal["files"] = {};
       for (const path of paths) {
         await this.checkParents(cwd, path);

@@ -93,7 +93,7 @@ const UNREACHABLE = new Set(["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAI
 /** The longest a failure waits to learn which proxy would explain it. */
 const PROXY_LOOKUP_MS = 2_000;
 /** A web page is read this far for the media it shares. */
-const HTML_MAX = 2 * MB;
+export const HTML_MAX = 2 * MB;
 const JSON_MAX = 8 * MB;
 const PREVIEW_MAX = MB;
 const PREVIEW_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);

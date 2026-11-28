@@ -46,6 +46,7 @@ import { droppedMediaPaths, MEDIA_PATHS_DRAG_TYPE } from "./media-browser-data";
 import { clipboardHasMedia, hasMedia, pastedMedia, readClipboardMedia } from "@/lib/clipboard";
 import { isInputTarget } from "@/utils";
 import { useCommand } from "@/context/commands";
+import { engineInputSuspended } from "@/engine/input/suspend";
 import { LOCAL_MODE } from "@/lib/environment";
 
 import type { Asset, AssetLibrary } from "@diffusionstudio/assets";
@@ -602,6 +603,8 @@ export function Assets() {
    */
   const handleShortcut = (event: KeyboardEvent) => {
     if (!(event.metaKey || event.ctrlKey) || isInputTarget(event)) return;
+    // The project's Canvas covers the panel: its keys are not the library's.
+    if (engineInputSuspended()) return;
     const key = event.key.toLowerCase();
 
     if (key === "i" && !event.shiftKey) {

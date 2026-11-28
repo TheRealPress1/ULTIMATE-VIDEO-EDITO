@@ -11,6 +11,7 @@ vi.mock("@diffusionstudio/runtime", () => ({ getLibrary: mocks.getLibrary }));
 import { MAIN_CHANNELS } from "@desktop/main-channels";
 import { DapiError, toolByName } from "@diffusionstudio/dapi";
 import { mediaDownload } from "./media";
+import { setCanvasSession } from "../canvas-session-slot";
 
 import type { MediaDownloaded } from "@desktop/media-download-types";
 import type { ToolContext } from "../handler";
@@ -143,5 +144,16 @@ describe("media_download", () => {
     active = null;
     await expect(mediaDownload(args({ folder: "music" }), context())).rejects.toMatchObject({ code: "no-project" });
     expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it("on a project's Canvas, names the absolute folder in the project to download into instead", async () => {
+    active = null;
+    const clear = setCanvasSession({ dir: () => "/projects/reel", projectId: "reel" });
+    try {
+      await expect(mediaDownload(args({ kind: "video" }), context())).rejects.toMatchObject({ code: "no-project", message: expect.stringContaining('"/projects/reel/assets/reference"') });
+      expect(mocks.call).not.toHaveBeenCalled();
+    } finally {
+      clear();
+    }
   });
 });
