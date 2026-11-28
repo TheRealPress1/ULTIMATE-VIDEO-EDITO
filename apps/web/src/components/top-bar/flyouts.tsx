@@ -3,7 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { For, Show, createEffect, createMemo } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 import { toast } from "somoto";
 
 import { Icon } from "@/components/ui/icon";
@@ -13,8 +13,8 @@ import { chatState, ensureConnected, refreshChats, setActiveChat, setSidebarTab 
 import { SidebarHistory } from "@/agent-chat/sidebar-history";
 import { relativeTime } from "@/agent-chat/history-menu";
 import { projectRoute } from "@/hooks/use-project-route";
-import { openProjectRoute } from "@/project-canvas/surface-preference";
-import { projectKey, type ProjectInfo } from "@/projects";
+import { canvasRoute, openProjectRoute } from "@/project-canvas/surface-preference";
+import { listProjects, projectKey, type ProjectInfo } from "@/projects";
 
 /** The app's other pages, under Home. */
 export function HomeLinks(props: { close: () => void }) {
@@ -114,9 +114,26 @@ export function ChatsList(props: { close: () => void; projectId?: string }) {
     }
   };
 
+  // New conversation used to land on Home's message box, which is gone: it
+  // starts a new chat in the project at hand (or the one used last), in the
+  // editor's chat when that is where the user is, else on its Canvas with
+  // the agent open.
+  const location = useLocation();
+  const startConversation = async () => {
+    props.close();
+    const id = props.projectId || (await listProjects())[0]?.id;
+    if (!id) {
+      navigate("/");
+      return;
+    }
+    setActiveChat(id, null);
+    if (location.pathname.startsWith("/projects/")) setSidebarTab("chat");
+    else navigate(canvasRoute(id), { state: { askAgent: true } });
+  };
+
   return (
     <div class="cutroom-flyout-chats">
-      <SidebarHistory chats={chats()} projects={projects() ?? []} projectId={props.projectId} onOpen={(project, id) => void openConversation(project, id)} onNew={() => { props.close(); navigate("/"); }} />
+      <SidebarHistory chats={chats()} projects={projects() ?? []} projectId={props.projectId} onOpen={(project, id) => void openConversation(project, id)} onNew={() => void startConversation()} />
     </div>
   );
 }

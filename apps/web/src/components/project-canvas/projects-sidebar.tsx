@@ -71,6 +71,9 @@ const [query, setQuery] = createSignal("");
 // rename once it shows as the open one.
 const [renameOnArrival, setRenameOnArrival] = createSignal<string | null>(null);
 
+/** A project just made elsewhere (Home's start screen) opens with its name ready to type in the sidebar. */
+export const renameWhenOpened = (dir: string) => setRenameOnArrival(dir);
+
 export const projectsSidebarOpen = sidebarOpen;
 export const toggleProjectsSidebar = () => setSidebarOpen(!sidebarOpen());
 

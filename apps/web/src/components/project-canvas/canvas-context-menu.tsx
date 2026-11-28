@@ -42,6 +42,8 @@ export type CanvasMenuActions = {
   duplicate(items: CanvasItem[]): void;
   bringToFront(items: CanvasItem[]): void;
   remove(items: CanvasItem[]): void;
+  /** Opens the agent's chat about the cards (they are selected first); absent where there is no agent. */
+  ask?(items: CanvasItem[]): void;
 };
 
 const SWATCHES: Record<CanvasColor, string> = {
@@ -129,6 +131,17 @@ export function CanvasContextMenu(props: {
               </>
             }
           >
+            <Show when={props.actions.ask}>
+              {(ask) => (
+                <>
+                  <ContextMenuItem onSelect={() => ask()(items())}>
+                    {count() === 1 ? "Ask the agent about this" : `Ask the agent about these ${count()}`}
+                    <ContextMenuShortcut>⌘L</ContextMenuShortcut>
+                  </ContextMenuItem>
+                  <ContextMenuSeparator class="my-1.5" />
+                </>
+              )}
+            </Show>
             <Show when={single()}>
               {(item) => (
                 <ContextMenuItem onSelect={() => props.actions.open(item())}>

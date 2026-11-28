@@ -7,7 +7,7 @@ import { Match, Switch, createMemo, createResource } from "solid-js";
 
 import { TopBar } from "@/components/top-bar/top-bar";
 import { ProjectsSidebar } from "@/components/project-canvas/projects-sidebar";
-import { DashboardHomeView } from "@/components/dashboard/home-view";
+import { CanvasHome } from "@/components/project-canvas/canvas-home";
 import { DashboardMcpView } from "@/components/dashboard/mcp-view";
 import { DashboardProjectsView } from "@/components/dashboard/projects-view";
 import { DashboardSettingsView } from "@/components/dashboard/settings-view";
@@ -29,11 +29,11 @@ export function DashboardPage() {
   return (
     <div class="cutroom-app flex h-screen w-full min-h-0 flex-col overflow-hidden">
       <TopBar />
-      {/* Home's left side is the projects sidebar, always shown here; it hides only on a project's Canvas. */}
+      {/* Home's left side is the projects sidebar, always shown here; it hides only on a project's Canvas. Home itself opens the last project's Canvas (CanvasHome). */}
       <div class="flex min-h-0 flex-1">
       <ProjectsSidebar />
       <main class="cutroom-main flex min-h-0 min-w-0 flex-1 flex-col">
-        <Switch fallback={<DashboardHomeView />}>
+        <Switch fallback={<CanvasHome />}>
           <Match when={view() === "projects" || view() === "drafts"}>
             <DashboardProjectsView scope={projectScope()} />
           </Match>

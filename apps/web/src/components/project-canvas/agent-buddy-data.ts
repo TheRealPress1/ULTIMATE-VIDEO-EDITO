@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// What the Canvas page's agent is told with each message, and what its
-// empty chat suggests. The context goes to the model only (never into the
+// What the Canvas page's agent is told with each message, what its empty
+// chat suggests, and what its button in the canvas's corner says. The context goes to the model only (never into the
 // transcript): the surface the user is on, the selected cards with ids and
 // absolute paths, and the card playing with its time, so "this clip" and
 // "this moment" need no canvas_read first. The chip is the user's view of
-// the same thing. The component is in agent-column.tsx.
+// the same thing. The component is agent-buddy.tsx.
 
 import { TURN_CONTEXT_MAX } from "@diffusionstudio/agent-chat";
 import { resolveItemPath } from "@diffusionstudio/dapi";
@@ -220,4 +220,19 @@ export function chooseSuggestions(items: readonly CanvasItem[], selected: readon
     if (items.some((item) => item.type === "note")) out.push("Turn my notes into a shot list");
   }
   return out.slice(0, SUGGESTIONS_MAX).map((label) => ({ label, prompt: label }));
+}
+
+/**
+ * The corner button's words: "Ask" on its own, or what a message would be
+ * about with cards selected, so the selection-aware chat is discoverable.
+ */
+export function buddyLabel(selectedCount: number): string {
+  if (selectedCount <= 0) return "Ask";
+  return selectedCount === 1 ? "Ask about this" : `Ask about these ${selectedCount}`;
+}
+
+/** ⌘L (Ctrl+L elsewhere), the editor's "Focus chat", without other modifiers. */
+export function isBuddyToggle(event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, platform = typeof navigator === "undefined" ? "" : navigator.platform): boolean {
+  const mod = /mac/i.test(platform) ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return mod && !event.altKey && !event.shiftKey && (event.code === "KeyL" || event.key.toLowerCase() === "l");
 }

@@ -5,20 +5,7 @@
 import { TURN_CONTEXT_MAX } from "@diffusionstudio/agent-chat";
 import { describe, expect, it } from "vitest";
 
-import {
-  CANVAS_SURFACE_LINE,
-  LEFT_OUT_LINE,
-  baseName,
-  buildTurnContext,
-  chipFor,
-  chipKey,
-  chooseSuggestions,
-  clock,
-  describeContents,
-  describeItem,
-  itemName,
-  snippet,
-} from "./agent-column-data";
+import { CANVAS_SURFACE_LINE, LEFT_OUT_LINE, baseName, buddyLabel, buildTurnContext, chipFor, chipKey, chooseSuggestions, clock, describeContents, describeItem, isBuddyToggle, itemName, snippet } from "./agent-buddy-data";
 
 import type { CanvasItem } from "@diffusionstudio/dapi";
 
@@ -219,5 +206,23 @@ describe("chooseSuggestions", () => {
     const all = chooseSuggestions([clip, note, section], [clip]);
     expect(all).toHaveLength(4);
     for (const entry of all) expect(entry.prompt).toBe(entry.label);
+  });
+});
+
+describe("the corner button", () => {
+  it("says what a message would be about", () => {
+    expect(buddyLabel(0)).toBe("Ask");
+    expect(buddyLabel(1)).toBe("Ask about this");
+    expect(buddyLabel(3)).toBe("Ask about these 3");
+  });
+
+  it("toggles on ⌘L on the Mac and Ctrl+L elsewhere, and nothing else", () => {
+    const key = (fields: Partial<KeyboardEvent>) => ({ key: "l", code: "KeyL", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...fields });
+    expect(isBuddyToggle(key({ metaKey: true }), "MacIntel")).toBe(true);
+    expect(isBuddyToggle(key({ ctrlKey: true }), "MacIntel")).toBe(false);
+    expect(isBuddyToggle(key({ ctrlKey: true }), "Win32")).toBe(true);
+    expect(isBuddyToggle(key({ metaKey: true, shiftKey: true }), "MacIntel")).toBe(false);
+    expect(isBuddyToggle(key({ metaKey: true, key: "k", code: "KeyK" }), "MacIntel")).toBe(false);
+    expect(isBuddyToggle(key({}), "MacIntel")).toBe(false);
   });
 });

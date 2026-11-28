@@ -6,7 +6,7 @@ import { Show, createEffect, createMemo, createResource, createSignal, onCleanup
 import { Navigate, useBeforeLeave, useLocation, useNavigate } from '@solidjs/router';
 import { toast } from 'somoto';
 
-import { AgentColumn } from '@/components/project-canvas/agent-column';
+import { AgentBuddy, openBuddyChat } from '@/components/project-canvas/agent-buddy';
 import { CanvasPageTopBar } from '@/components/project-canvas/canvas-page-top-bar';
 import { CanvasSurface } from '@/components/project-canvas/canvas-surface';
 import { ProjectsSidebar, ProjectsSidebarCommands } from '@/components/project-canvas/projects-sidebar';
@@ -23,7 +23,8 @@ import '@/components/project-canvas/shell.css';
 
 /**
  * `/canvas/*ref`: the project `ref` names, on its planning Canvas. No engine
- * and no composition: the project, its chat, and the canvas. The layout
+ * and no composition: the project, the canvas, and its chat in a panel that
+ * opens from the canvas's corner. The layout
  * provider is only the editor's stored view settings, so the Edit and Board
  * tabs pick the workspace the editor opens on and the Media panel keeps the
  * editor's height.
@@ -59,7 +60,7 @@ export function ProjectCanvasPage() {
       <ProjectsSidebarCommands />
       <ProjectsSidebar collapsible activeId={project()?.id} onRenameActive={(name) => open()?.rename(name) ?? Promise.resolve()} />
       <Show when={!project.loading}>
-        <Show when={project()} keyed fallback={<Navigate href="/" />}>
+        <Show when={project()} keyed fallback={<Navigate href="/" state={{ missing: target() }} />}>
           {(found) => (
             <ProjectProvider project={found}>
               <LayoutProvider>
@@ -73,7 +74,7 @@ export function ProjectCanvasPage() {
   );
 }
 
-/** The page inside one project: its top bar, the agent column and the canvas, on one session and view. */
+/** The page inside one project: its top bar and the canvas with the agent in its corner, on one session and view. */
 function CanvasWorkspace(props: { onProject(project: ProjectContextValue | null): void }) {
   const project = useProject();
   const session = createCanvasSession({ projectId: project.id(), dir: project.dir });
@@ -116,9 +117,9 @@ function CanvasWorkspace(props: { onProject(project: ProjectContextValue | null)
     <>
       <CanvasPageTopBar />
       <div class="cutroom-canvas-body">
-        <AgentColumn session={session} view={view} />
         <main class="cutroom-canvas-main" aria-label="Canvas">
-          <CanvasSurface session={session} view={view} />
+          <CanvasSurface session={session} view={view} onAsk={openBuddyChat} />
+          <AgentBuddy session={session} view={view} />
         </main>
       </div>
     </>

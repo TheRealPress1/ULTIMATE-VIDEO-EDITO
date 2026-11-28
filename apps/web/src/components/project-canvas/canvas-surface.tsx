@@ -108,7 +108,7 @@ type Press =
   | { kind: "resize"; pointerId: number; screen: CanvasPoint; id: string; corner: Corner; gesture: CanvasGesture | null }
   | { kind: "section"; pointerId: number; from: CanvasPoint };
 
-export function CanvasSurface(props: { session: CanvasSession; view: CanvasView }) {
+export function CanvasSurface(props: { session: CanvasSession; view: CanvasView; onAsk?: () => void }) {
   const session = untrack(() => props.session);
   const view = untrack(() => props.view);
   const mac = isMac();
@@ -962,10 +962,16 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
   const editAfterMenu = (id: string) => {
     editAfterClose = id;
   };
+  // "Ask the agent" waits for the menu to close too, or its focus handback
+  // would take the cursor from the chat back to the canvas.
+  let askAfterClose = false;
   const menuClosed = () => {
     const id = editAfterClose;
     editAfterClose = null;
-    if (id && session.item(id)) view.setEditing(id);
+    if (askAfterClose) {
+      askAfterClose = false;
+      props.onAsk?.();
+    } else if (id && session.item(id)) view.setEditing(id);
     else root.focus({ preventScroll: true });
   };
   const menuActions: CanvasMenuActions = {
@@ -994,6 +1000,12 @@ export function CanvasSurface(props: { session: CanvasSession; view: CanvasView 
     duplicate: (items) => duplicate(items.map((item) => item.id)),
     bringToFront: (items) => session.bringToFront(items.map((item) => item.id), items.length === 1 ? "Bring to front" : `Bring ${items.length} items to front`),
     remove: (items) => removeItems(items.map((item) => item.id)),
+    ...(props.onAsk ? {
+      ask: (items: CanvasItem[]) => {
+        view.setSelection(items.map((item) => item.id));
+        askAfterClose = true;
+      },
+    } : {}),
   };
 
   // -------------------------------------------------------------------------
