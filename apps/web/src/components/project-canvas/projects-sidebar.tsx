@@ -3,8 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The projects sidebar on Home and on a project's Canvas: the app's mark
-// (the top bar's while the sidebar is shown) and a filter, New
-// project and New folder, the folders (the dashboard's collections) with
+// (the top bar's while the sidebar is in view) beside New project, a
+// filter, New folder, the folders (the dashboard's collections) with
 // their projects, then the rest. It lists the app's records and reads no
 // project folder, so the app opens without a permission prompt; a folder is
 // looked at only when its project is opened. What it lists and in which
@@ -263,9 +263,14 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
   return (
     <aside id={SIDEBAR_ID} class="cutroom-projects-sidebar" aria-label="Projects" hidden={hidden()}>
       <div class="cutroom-projects-head">
-      <Show when={carries()}>
-        <BrandButton projectId={props.menuProjectId} />
-      </Show>
+        <Show when={carries()}>
+          <BrandButton projectId={props.menuProjectId} />
+        </Show>
+        <button type="button" class="cutroom-nav-item cutroom-projects-new" onClick={() => void create()}>
+          <Icon name="plus-add" />
+          <span>New project</span>
+        </button>
+      </div>
       <div class="cutroom-projects-filter">
         <Icon name="search" />
         <input
@@ -291,11 +296,6 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
           </button>
         </Show>
       </div>
-      </div>
-      <button type="button" class="cutroom-nav-item cutroom-projects-new" onClick={() => void create()}>
-        <Icon name="plus-add" />
-        <span>New project</span>
-      </button>
       <div class="cutroom-chats-heading cutroom-projects-heading">
         <span>Projects</span>
         <button type="button" aria-label="New folder" title="New folder" onClick={() => setAddingFolder(true)}>
