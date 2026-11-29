@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// A development run shares its data folder with an installed Blackout unless it is given one of its own, so
+// A development run shares its data folder with an installed Eclipse unless it is given one of its own, so
 // `npm run dev:desktop -- --user-data-dir=/absolute/path` has to reach the app.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -10,7 +10,7 @@ import { version } from "../../../package.json";
 
 import type { ToolInput, ToolName, ToolOutput } from "@diffusionstudio/dapi";
 
-export const APP_NAME = "Blackout";
+export const APP_NAME = "Eclipse";
 
 // Renders, media analysis and file transfers outlive the 60s default.
 const TIMEOUTS: Record<string, number> = {
@@ -110,12 +110,17 @@ function launchWin32(background: boolean): Promise<boolean> {
   });
 }
 
+// Every build has kept this bundle id, under each of its names. By name,
+// "Eclipse" could also be the Eclipse IDE.
+const BUNDLE_ID = "app.cutroom.editor";
+
 export function launchDarwin(background: boolean): Promise<boolean> {
   // The bundled wrapper knows the .app it belongs to. Launch Services can
   // otherwise choose a different Cutroom copy (for example a development
   // build), even though this command came from the installed application.
-  const target = process.env.CUTROOM_APP_PATH || APP_NAME;
-  const args = background ? ["-g", "-a", target, "--args", "--hidden"] : ["-a", target];
+  const app = process.env.CUTROOM_APP_PATH;
+  const target = app ? ["-a", app] : ["-b", BUNDLE_ID];
+  const args = background ? ["-g", ...target, "--args", "--hidden"] : target;
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   return new Promise((res) => execFile("open", args, { env }, (err) => res(!err)));
 }

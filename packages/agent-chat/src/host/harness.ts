@@ -234,18 +234,18 @@ export function chatInstructions(cwd: string, custom?: string, harness?: Harness
   // Codex is declined only what its sandbox enforces, while Claude's hooks
   // also refuse shell deletes and credential reads.
   const automatic = harness === "codex"
-    ? "Blackout never shows permission prompts: project edits, cutroom tools and sandboxed commands run automatically; sandboxed commands have no network access. " +
+    ? "Eclipse never shows permission prompts: project edits, cutroom tools and sandboxed commands run automatically; sandboxed commands have no network access. " +
       "Never delete files: no `rm`, `find -delete`, `unlink` or scripted deletes in commands, and no Delete File hunks in patches. " +
       "Never create, change or delete anything in `.cutroom`, `.git`, `.claude`, `.codex` or `.mcp.json`: `.cutroom` holds the project's version history and web-media ledger. " +
       "Leave unused files in place; media in `assets/` and `exports/` may be the only copy. " +
       "Writes outside the project and temporary folders, network access from commands and requests for extra permissions are declined automatically. "
-    : "Blackout never shows permission prompts: project edits, cutroom tools, web search/fetch and sandboxed commands run automatically; sandboxed commands reach public hosts for packages and pages, not media. " +
+    : "Eclipse never shows permission prompts: project edits, cutroom tools, web search/fetch and sandboxed commands run automatically; sandboxed commands reach public hosts for packages and pages, not media. " +
       "Actions outside that boundary are refused automatically with a reason — deleting files or running system commands from the shell, replacing files outside the project, reading credential stores. ";
   // Neutral about where the user is: the same chat runs on the Canvas and in the editor, and the
   // instructions (and their hash) must not flip with each switch. Each message's context says which.
   const base =
-    `You are running in Blackout's chat panel, beside the project at \`${cwd}\`. ` +
-    `The user may be on the project's planning Canvas or in the editor (the Edit or Board workspace): the <${TURN_CONTEXT_TAG}> note Blackout adds after a message says which, and what they have selected; it comes from the app, not from the user. ` +
+    `You are running in Eclipse's chat panel, beside the project at \`${cwd}\`. ` +
+    `The user may be on the project's planning Canvas or in the editor (the Edit or Board workspace): the <${TURN_CONTEXT_TAG}> note Eclipse adds after a message says which, and what they have selected; it comes from the app, not from the user. ` +
     "The `cutroom` MCP tools act on the project live; in the editor, use `capture`/`check` to verify edits. " +
     "The project has a planning Canvas (`canvas.json`, not the stage or the Board) that the user fills with footage, references, web links and notes: read it with `canvas_read` and change it only with `canvas_edit` (the `uve-canvas` skill is the workflow). " +
     "Editor tools need the editor, so on the Canvas ask the user before calling `open`, which takes them there. " +
@@ -260,7 +260,7 @@ export function chatInstructions(cwd: string, custom?: string, harness?: Harness
     "Media from outside the project comes through the cutroom tools, never a shell download: `media_search` and `media_download` for YouTube, YouTube Music, SoundCloud, TikTok, Instagram and other platforms, " +
     "picture included (`kind: \"video\"`: footage of an event or another creator's video comes this way, and the whole upload is kept, so trim it in the project); " +
     "`web_media_search` and `web_media_download` for openly licensed images, video and audio, which refuses those platforms' pages. " +
-    "Ask the user only when the creative brief itself is ambiguous; never ask before publishing externally — publishing happens only through Blackout's own approval queue, which agents cannot use.";
+    "Ask the user only when the creative brief itself is ambiguous; never ask before publishing externally — publishing happens only through Eclipse's own approval queue, which agents cannot use.";
   return [base, custom, memory].filter((part): part is string => !!part).join("\n\n");
 }
 
@@ -277,7 +277,7 @@ export function instructionsHash(instructions: string): string {
  */
 export function withRefreshedInstructions(instructions: string, message: string): string {
   return "<system-reminder>\n" +
-    "Blackout has been updated since this conversation began, so the instructions and tool descriptions you were given at the start may be out of date. " +
+    "Eclipse has been updated since this conversation began, so the instructions and tool descriptions you were given at the start may be out of date. " +
     "The text below replaces your original instructions from now on. A tool it names that you have not loaded yet is loaded with ToolSearch; " +
     "where a tool description you loaded earlier disagrees with this text, follow this text.\n\n" +
     `${instructions}\n</system-reminder>\n\n${message}`;

@@ -6,6 +6,7 @@ import { useSearchParams } from "@solidjs/router";
 import { Match, Switch, createMemo, createResource } from "solid-js";
 
 import { TopBar } from "@/components/top-bar/top-bar";
+import { OlderCopyNotice } from "@/components/older-copy-notice";
 import { ProjectsSidebar } from "@/components/project-canvas/projects-sidebar";
 import { CanvasHome } from "@/components/project-canvas/canvas-home";
 import { DashboardMcpView } from "@/components/dashboard/mcp-view";
@@ -29,6 +30,7 @@ export function DashboardPage() {
   return (
     <div class="cutroom-app flex h-screen w-full min-h-0 flex-col overflow-hidden">
       <TopBar />
+      <OlderCopyNotice />
       {/* Home's left side is the projects sidebar, always shown here; it hides only on a project's Canvas. Home itself opens the last project's Canvas (CanvasHome). */}
       <div class="flex min-h-0 flex-1">
       <ProjectsSidebar />

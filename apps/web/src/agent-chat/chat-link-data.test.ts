@@ -30,7 +30,7 @@ function harness(options: { file?: () => Promise<{ action: "opened" | "revealed"
 describe("chat links", () => {
   it("sends a local file to the file opener by its decoded path, and the rest to the browser", () => {
     // How the packaged app (a file: page) resolves an agent's "/Users/…" link.
-    expect(chatLinkTarget(new URL("/Users/me/Movies/My%20Proj/draft.mp4", "file:///Applications/Blackout.app/web/index.html").href)).toEqual({
+    expect(chatLinkTarget(new URL("/Users/me/Movies/My%20Proj/draft.mp4", "file:///Applications/Eclipse.app/web/index.html").href)).toEqual({
       kind: "file",
       path: "/Users/me/Movies/My Proj/draft.mp4",
     });
@@ -59,9 +59,9 @@ describe("chat links", () => {
     await openChatLink("file:///Users/me/draft.mp4", missing.deps);
     expect(missing.toasts).toEqual(["error Could not open the file: draft.mp4 is no longer at /Users/me/draft.mp4."]);
 
-    const refused = harness({ external: () => Promise.reject(new Error("Blackout opens only web, mail and System Settings links")) });
+    const refused = harness({ external: () => Promise.reject(new Error("Eclipse opens only web, mail and System Settings links")) });
     await openChatLink("ftp://example.com/a", refused.deps);
     expect(refused.calls).toEqual(["external ftp://example.com/a"]);
-    expect(refused.toasts).toEqual(["error Could not open the link: Blackout opens only web, mail and System Settings links"]);
+    expect(refused.toasts).toEqual(["error Could not open the link: Eclipse opens only web, mail and System Settings links"]);
   });
 });

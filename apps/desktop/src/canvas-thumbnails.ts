@@ -282,7 +282,7 @@ export class CanvasThumbnails {
     this.resolve = options.resolve ?? systemResolve;
     this.fetch = options.fetch ?? pinnedFetch(this.resolve);
     this.timeouts = { ...TIMEOUTS, ...options.timeouts };
-    this.userAgent = `Blackout/${options.version ?? "dev"} (desktop video editor)`;
+    this.userAgent = `Eclipse/${options.version ?? "dev"} (desktop video editor)`;
   }
 
   /** A card's picture: of `path` (absolute) through Quick Look, or of the web image at `url`; null when there is none to show. */

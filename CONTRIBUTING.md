@@ -1,6 +1,6 @@
-# Contributing to Blackout
+# Contributing to Eclipse
 
-Blackout is an open-source desktop video editor for people who already edit well: Premiere-style tools and vocabulary, with AI that amplifies the editor instead of driving. Thanks for building on it.
+Eclipse is an open-source desktop video editor for people who already edit well: Premiere-style tools and vocabulary, with AI that amplifies the editor instead of driving. Thanks for building on it.
 
 ## How work flows
 
@@ -29,7 +29,7 @@ npm install
 npm run dev:desktop -- --user-data-dir="$HOME/blackout-dev-profile"
 ```
 
-`--user-data-dir` gives the development app a data folder of its own. Without it the app uses the same folder as an installed Blackout (`~/Library/Application Support/Cutroom`), and a work-in-progress build would read and write your real chats, settings and saved keys. The path must be absolute and separate from that folder.
+`--user-data-dir` gives the development app a data folder of its own. Without it the app uses the same folder as an installed Eclipse (`~/Library/Application Support/Cutroom`), and a work-in-progress build would read and write your real chats, settings and saved keys. The path must be absolute and separate from that folder.
 
 No `.env`, account or API key is needed for editing. The in-app assistant uses your own Claude Code or Codex sign-in. `npm run dev:web` starts only the web app in a browser, which is enough for most interface work but has no desktop features.
 
@@ -55,4 +55,4 @@ Secrets, tokens, personal file paths, real names, or the names of someone's proj
 
 ## License
 
-Blackout is licensed under the Mozilla Public License 2.0, and contributions are accepted under it.
+Eclipse is licensed under the Mozilla Public License 2.0, and contributions are accepted under it.

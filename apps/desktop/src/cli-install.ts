@@ -6,11 +6,13 @@
 import { app } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { addShimToPath, removeShimFromPath, shimOnPath, shimPath, writeShim } from "./cli-windows";
 
 import type { CliInstallResult, CliStatus, CliUninstallResult } from "./main-channels";
-import { installMacCli, macCliStatus, uninstallMacCli, type MacCliOptions } from "./cli-macos";
+import { healMacCli, installMacCli, macCliStatus, uninstallMacCli, type MacCliOptions } from "./cli-macos";
+import { readTextFile } from "./app-bundle";
 
 export const CLI_LINK_DIR = "/usr/local/bin";
 
@@ -25,7 +27,21 @@ export function macCliOptions(): MacCliOptions {
     directories: app.isPackaged ? [CLI_LINK_DIR, DEV_LINK_DIR] : [DEV_LINK_DIR, CLI_LINK_DIR],
     installDirectory: !app.isPackaged && existsSync(DEV_LINK_DIR) ? DEV_LINK_DIR : CLI_LINK_DIR,
     elevate: elevated,
+    readText: readTextFile,
+    applicationFolders: ["/Applications", join(homedir(), "Applications")],
   };
+}
+
+/**
+ * At a packaged launch on macOS: a `cutroom` link that an earlier Cutroom.app
+ * or Blackout.app made is repointed at this build, when that needs no
+ * administrator prompt. Installing stays a Settings action.
+ */
+export function healCliLink(): void {
+  if (process.platform !== "darwin" || !app.isPackaged) return;
+  healMacCli(macCliOptions())
+    .then((result) => { if (result?.status === "error") console.warn("cli link: left for Settings:", result.error); })
+    .catch((e) => console.warn("cli link: could not repoint", e));
 }
 
 /**
@@ -78,7 +94,7 @@ export async function installCli(): Promise<CliInstallResult> {
   return {
     status: "error",
     error: process.platform === "win32"
-      ? "Install the packaged Blackout app to use its CLI on Windows."
+      ? "Install the packaged Eclipse app to use its CLI on Windows."
       : "Installing the CLI is only available on Windows and macOS.",
   };
 }

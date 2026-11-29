@@ -125,8 +125,8 @@ describe("CanvasFiles", () => {
     const { store, startWrite, finished } = files();
     const plain = join(root, "Movies");
     await mkdir(plain);
-    await expect(store.read(plain)).rejects.toThrow(/not a Blackout project/);
-    await expect(store.write(plain, canvasText("n_1"), null, { claim: true })).rejects.toThrow(/not a Blackout project/);
+    await expect(store.read(plain)).rejects.toThrow(/not an Eclipse project/);
+    await expect(store.write(plain, canvasText("n_1"), null, { claim: true })).rejects.toThrow(/not an Eclipse project/);
     await expect(store.write("relative/dir", canvasText("n_1"), null, { claim: true })).rejects.toThrow(/Not a project folder/);
     await expect(lstat(join(plain, "canvas.json"))).rejects.toThrow();
     // The draft barrier is released however the write ended.

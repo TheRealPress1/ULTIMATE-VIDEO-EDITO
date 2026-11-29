@@ -89,7 +89,7 @@ export class LinkPreviews {
     this.fetch = options.fetch ?? pinnedFetch(this.resolve);
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? LINK_PREVIEW_TIMEOUT_MS;
-    this.userAgent = `Blackout/${options.version ?? "dev"} (desktop video editor)`;
+    this.userAgent = `Eclipse/${options.version ?? "dev"} (desktop video editor)`;
   }
 
   /**

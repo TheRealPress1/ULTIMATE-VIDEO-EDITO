@@ -263,7 +263,7 @@ export function parseCanvas(text: string): CanvasParseResult {
   const version = data.version;
   if (typeof version === "number" && version > CANVAS_VERSION) {
     // Writing back a newer format's file as v1 could lose what it means.
-    return { ok: false, error: `${CANVAS_FILE} is format version ${version}, newer than this app reads (${CANVAS_VERSION}). Update Blackout to open it.` };
+    return { ok: false, error: `${CANVAS_FILE} is format version ${version}, newer than this app reads (${CANVAS_VERSION}). Update Eclipse to open it.` };
   }
   if (version !== CANVAS_VERSION) warnings.push(`version ${JSON.stringify(version) ?? "is missing"}: read as version ${CANVAS_VERSION}`);
 

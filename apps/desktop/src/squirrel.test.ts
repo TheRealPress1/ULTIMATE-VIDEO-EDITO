@@ -12,7 +12,7 @@ vi.mock("electron", () => ({ app: { quit: () => {} } }));
 
 const { squirrelEvent } = await import("./squirrel");
 
-const exe = "C:\\Users\\me\\AppData\\Local\\Blackout\\app-1.0.0\\Blackout.exe";
+const exe = "C:\\Users\\me\\AppData\\Local\\Eclipse\\app-1.0.0\\Eclipse.exe";
 
 describe("squirrelEvent", () => {
   it("recognises each event flag on Windows", () => {
@@ -29,6 +29,6 @@ describe("squirrelEvent", () => {
   });
 
   it("is never an event off Windows", () => {
-    expect(squirrelEvent(["/Applications/Blackout.app/Contents/MacOS/Blackout", "--squirrel-install"], "darwin")).toBeNull();
+    expect(squirrelEvent(["/Applications/Eclipse.app/Contents/MacOS/Eclipse", "--squirrel-install"], "darwin")).toBeNull();
   });
 });

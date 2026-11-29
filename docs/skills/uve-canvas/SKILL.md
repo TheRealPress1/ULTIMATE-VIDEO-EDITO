@@ -11,7 +11,7 @@ Use this workflow when the user is on a project's planning Canvas, or asks about
 
 ## Where the user is
 
-A message sent from the Canvas or the editor ends with a note from Blackout saying which of the two the user is on, and what they have selected: an item's name, its type, the absolute path of a file and the time of a card that is playing. A message about "this clip" or "these" means the selection. When the note says the selection was left out, the user removed it from this message on purpose (or it went with an earlier one): don't assume a card, ask or use what the message names. `context` says the same (`view: "canvas"`).
+A message sent from the Canvas or the editor ends with a note from Eclipse saying which of the two the user is on, and what they have selected: an item's name, its type, the absolute path of a file and the time of a card that is playing. A message about "this clip" or "these" means the selection. When the note says the selection was left out, the user removed it from this message on purpose (or it went with an earlier one): don't assume a card, ask or use what the message names. `context` says the same (`view: "canvas"`).
 
 On the Canvas no editor is mounted. Editor tools (`capture`, `check`, `footage_index`, `visual_search`, `transcript_edit_inspect` and the others that work on scenes) answer that they need the Edit workspace. `open` takes the user there, away from their board: ask before calling it, and only when the request is an edit. Everything this workflow needs works on the Canvas.
 

@@ -183,7 +183,7 @@ describe('sending a report', () => {
     for (const call of calls) {
       expect(call.url.startsWith('https://api.github.com/')).toBe(true);
       expect(call.headers.Authorization).toBe(`Bearer ${KEY}`);
-      expect(call.headers['User-Agent']).toBe('Blackout/0.226.0');
+      expect(call.headers['User-Agent']).toBe('Eclipse/0.226.0');
       expect(call.body ?? '').not.toContain(KEY);
     }
   });

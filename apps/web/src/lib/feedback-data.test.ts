@@ -83,7 +83,7 @@ describe('the report that is sent', () => {
 describe('the words around the dialog', () => {
   it('says where it goes, what goes with it, and what became of it', () => {
     expect(dialogDescription({ repo: 'o/r' })).toMatch(/goes to o\/r/);
-    expect(sentWithReport('Alex', '0.226.0', false)).toBe("Sent with it: your name (Alex), Blackout 0.226.0 and your Mac's system version, which workspace was open. Nothing else.");
+    expect(sentWithReport('Alex', '0.226.0', false)).toBe("Sent with it: your name (Alex), Eclipse 0.226.0 and your Mac's system version, which workspace was open. Nothing else.");
     expect(sentWithReport(null, '0.226.0', true)).toMatch(/and the picture of the app window below\. Nothing else\.$/);
     expect(submittedMessage({ number: 12, screenshot: 'attached' })).toBe('Thank you. Your report is #12.');
     expect(submittedMessage({ number: 12, screenshot: 'failed' })).toMatch(/screenshot could not be saved/);
@@ -209,6 +209,6 @@ describe('a report read back in Settings', () => {
   it('tells who wrote a reply', () => {
     expect(commentAuthor({ fromApp: true, reporter: 'Alex' })).toBe('Alex');
     expect(commentAuthor({ fromApp: true, reporter: null })).toBe('Tester');
-    expect(commentAuthor({ fromApp: false, reporter: null })).toBe('Blackout team');
+    expect(commentAuthor({ fromApp: false, reporter: null })).toBe('Eclipse team');
   });
 });

@@ -13,6 +13,7 @@ import type { LogEntry, ScreenshotResult, ToolArgs, ToolOutput, EditingStyle } f
 import type { SourceEdit, WriteResult } from "./edit-types";
 import type { AgentId } from "./mcp-config";
 import type { EditorId, EditorInfo } from "./editors";
+import type { OlderCopy } from "./older-copies";
 import type { MissingProjectChoice, SaveAction } from "./projects";
 import type { InstagramDashboard } from "./instagram-types";
 import type { CollectProjectResult, RelinkProjectMediaResult } from "./project-portability";
@@ -77,6 +78,9 @@ export const MAIN_CHANNELS = {
   APP_SHOW_IN_FOLDER: "app:show-in-folder",
   APP_EDITORS_LIST: "app:editors-list",
   APP_OPEN_IN_EDITOR: "app:open-in-editor",
+  // An older Blackout.app or Cutroom.app left in Applications (older-copies.ts).
+  APP_OLDER_COPIES: "app:older-copies",
+  APP_TRASH_OLDER_COPY: "app:trash-older-copy",
   ANALYTICS_CONFIGURE: "analytics:configure",
   INSTAGRAM_GET: "instagram:get",
   EDITING_SKILLS: "editing:skills",
@@ -487,6 +491,9 @@ export type MainRequestMap = {
     request: { id: EditorId; dir: string };
     response: void;
   };
+  // Trashing refuses any path a fresh listing of older copies does not return.
+  [MAIN_CHANNELS.APP_OLDER_COPIES]: { request: void; response: OlderCopy[] };
+  [MAIN_CHANNELS.APP_TRASH_OLDER_COPY]: { request: { path: string }; response: void };
   [MAIN_CHANNELS.LOGS_GET]: { request: void; response: LogEntry[] };
   [MAIN_CHANNELS.PROJECTS_PICK_FOLDER]: {
     request: void;

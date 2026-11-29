@@ -7,4 +7,4 @@
  * stays Cutroom (see main.ts): Electron names the Keychain item that protects
  * stored secrets after it.
  */
-export const PRODUCT_NAME = "Blackout";
+export const PRODUCT_NAME = "Eclipse";

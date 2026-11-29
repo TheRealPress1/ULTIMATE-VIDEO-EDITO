@@ -19,7 +19,7 @@ afterEach(() => {
 
 describe("macOS CLI app launch", () => {
   it.each([false, true])("opens its own packaged app with background=%s", async (background) => {
-    const appPath = "/Applications/My Editor's Copies/Blackout.app";
+    const appPath = "/Applications/My Editor's Copies/Eclipse.app";
     vi.stubEnv("CUTROOM_APP_PATH", appPath);
     vi.stubEnv("ELECTRON_RUN_AS_NODE", "1");
     execFile.mockImplementation((_command, _args, _options, callback) => callback(null));
@@ -34,16 +34,19 @@ describe("macOS CLI app launch", () => {
     );
   });
 
-  it("uses the registered application name for an unbundled CLI", async () => {
+  // By name, "Eclipse" could open the Eclipse IDE; the bundle id is only ever ours.
+  it.each([false, true])("opens the app by its bundle id for an unbundled CLI with background=%s", async (background) => {
     vi.stubEnv("CUTROOM_APP_PATH", undefined);
     execFile.mockImplementation((_command, _args, _options, callback) => callback(null));
 
-    expect(await launchDarwin(false)).toBe(true);
-    expect(execFile.mock.calls[0]?.[1]).toEqual(["-a", "Blackout"]);
+    expect(await launchDarwin(background)).toBe(true);
+    expect(execFile.mock.calls[0]?.[1]).toEqual(
+      background ? ["-g", "-b", "app.cutroom.editor", "--args", "--hidden"] : ["-b", "app.cutroom.editor"],
+    );
   });
 
   it("does not launch another app copy if its containing bundle is missing", async () => {
-    const appPath = "/Applications/Removed Blackout.app";
+    const appPath = "/Applications/Removed Eclipse.app";
     vi.stubEnv("CUTROOM_APP_PATH", appPath);
     execFile.mockImplementation((_command, _args, _options, callback) => callback(new Error("Application not found")));
 

@@ -100,7 +100,7 @@ export type ReportEnvironment = { version: string; os: string; arch: string };
 
 export function environmentLine(env: ReportEnvironment, workspace: FeedbackReport['workspace']): string {
   const where = workspace ? ` · ${workspace === 'edit' ? 'Edit' : 'Board'} workspace` : '';
-  return `Blackout ${env.version} · ${env.os} · ${env.arch}${where}`;
+  return `Eclipse ${env.version} · ${env.os} · ${env.arch}${where}`;
 }
 
 export const issueTitle = (report: FeedbackReport): string => `${report.kind === 'idea' ? '[Idea]' : '[Feedback]'} ${report.title}`;

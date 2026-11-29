@@ -44,7 +44,7 @@ beforeEach(async () => {
   noteContent = vi.fn<(path: string, text: string | null) => void>();
   forgetCanvasFileStatus();
   const files = new CanvasFiles({ readFile: (path) => readFile(path), lstat: (path) => lstat(path), writeFileAtomic, withProjectLock, startWrite: () => () => {}, noteContent });
-  tools = { files, home, privateDirs: [join(home, "Library", "Application Support", "Blackout")], random: Math.random };
+  tools = { files, home, privateDirs: [join(home, "Library", "Application Support", "Eclipse")], random: Math.random };
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -143,7 +143,7 @@ describe("canvas_read", () => {
     open = null;
     expect((await read()).project).toBe(project);
     expect(() => toolByName("canvas_read").input.parse({})).toThrow();
-    await expect(read({ project: join(root, "Elsewhere") })).rejects.toMatchObject({ code: "not-found", message: expect.stringMatching(/not a Blackout project/) });
+    await expect(read({ project: join(root, "Elsewhere") })).rejects.toMatchObject({ code: "not-found", message: expect.stringMatching(/not an Eclipse project/) });
     await expect(read({ project: "Projects/Nike ad" })).rejects.toMatchObject({ code: "invalid-input" });
   });
 });
@@ -174,7 +174,7 @@ describe("canvas_edit", () => {
   it("refuses files that are not there, credential stores and the app's own data", async () => {
     await expect(edit({ actions: [{ action: "add_file", path: join(project, "footage", "missing.mov") }] })).rejects.toMatchObject({ code: "not-found" });
     await expect(edit({ actions: [{ action: "add_file", path: join(home, ".ssh", "id_ed25519") }] })).rejects.toMatchObject({ code: "invalid-input", message: expect.stringMatching(/credentials or private app data/) });
-    const data = join(home, "Library", "Application Support", "Blackout", "agent-chat");
+    const data = join(home, "Library", "Application Support", "Eclipse", "agent-chat");
     await mkdir(data, { recursive: true });
     await writeFile(join(data, "events.jsonl"), "{}");
     await expect(edit({ actions: [{ action: "add_file", path: join(data, "events.jsonl") }] })).rejects.toMatchObject({ code: "invalid-input" });
@@ -184,7 +184,7 @@ describe("canvas_edit", () => {
 
   it("adds a draft's own files with the Canvas page's read policy, which keeps the rest of userData out", async () => {
     // A new project lives in userData/Drafts until it is saved, and main gives the tools only the page's policy.
-    const userData = join(home, "Library", "Application Support", "Blackout");
+    const userData = join(home, "Library", "Application Support", "Eclipse");
     project = join(userData, "Drafts", "a1b2c3");
     await mkdir(join(project, "assets", "reference"), { recursive: true });
     await writeFile(join(project, "index.tsx"), "export default <scene />;\n");
@@ -209,7 +209,7 @@ describe("canvas_edit", () => {
     await mkdir(other);
     await writeFile(join(other, "index.tsx"), "export default <scene />;\n");
     const note = [{ action: "add_note" as const, text: "hi" }];
-    await expect(edit({ project: other, actions: note })).rejects.toMatchObject({ code: "invalid-input", message: expect.stringMatching(/only the project open in Blackout/) });
+    await expect(edit({ project: other, actions: note })).rejects.toMatchObject({ code: "invalid-input", message: expect.stringMatching(/only the project open in Eclipse/) });
     await expect(lstat(join(other, "canvas.json"))).rejects.toMatchObject({ code: "ENOENT" });
 
     // The real path of the open project names it too.

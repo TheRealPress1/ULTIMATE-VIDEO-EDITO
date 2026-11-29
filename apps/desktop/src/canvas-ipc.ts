@@ -100,7 +100,7 @@ export function createImageSaver(deps: ImageSaverDeps): (request: CanvasSaveImag
     if (!(data instanceof Uint8Array) || !data.byteLength) throw new Error("There is no image to save.");
     if (data.byteLength > SAVED_IMAGE_MAX) throw new Error(`That image is larger than ${SAVED_IMAGE_MAX / MB} MB, so it was not saved. Save it somewhere and drop the file instead.`);
     const ext = imageExtension(data);
-    if (!ext) throw new Error("That is not an image Blackout can show (PNG, JPEG, GIF, WebP, HEIC, TIFF, BMP or AVIF), so it was not saved.");
+    if (!ext) throw new Error("That is not an image Eclipse can show (PNG, JPEG, GIF, WebP, HEIC, TIFF, BMP or AVIF), so it was not saved.");
     const folder = join(await deps.project(dir), CANVAS_FILES_DIR);
     await mkdir(folder).catch((error: unknown) => {
       if (errorCode(error) !== "EEXIST") throw error;

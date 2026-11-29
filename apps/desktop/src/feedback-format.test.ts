@@ -124,7 +124,7 @@ describe('the issue it becomes', () => {
     expect(body.startsWith(REPORT_MARKER)).toBe(true);
     expect(body).toContain('**Impact:** Slows me down');
     expect(body).toContain('**Reported by:** Alex');
-    expect(body).toContain('**App:** Blackout 0.226.0 · macOS 15.1 · Apple silicon · Edit workspace');
+    expect(body).toContain('**App:** Eclipse 0.226.0 · macOS 15.1 · Apple silicon · Edit workspace');
     expect(body).toContain('### What happened?\nThe cut landed one frame late.');
     expect(body).toContain('### What did you expect, or what does Premiere do here?\nIn Premiere the razor lands');
     expect(body).not.toContain('Screenshot');
@@ -142,7 +142,7 @@ describe('the issue it becomes', () => {
   });
 
   it('names the app, the system and the workspace in one line', () => {
-    expect(environmentLine(env, null)).toBe('Blackout 0.226.0 · macOS 15.1 · Apple silicon');
+    expect(environmentLine(env, null)).toBe('Eclipse 0.226.0 · macOS 15.1 · Apple silicon');
   });
 });
 
