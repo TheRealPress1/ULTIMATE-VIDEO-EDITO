@@ -24,7 +24,7 @@ describe("file access", () => {
   it("is quiet outside the places macOS asks about", () => {
     expect(isQuietPath(`${HOME}/Movies/Nike/a.mov`, facts)).toBe(true);
     expect(isQuietPath("/Volumes/Macintosh HD/Users/x/a.mov", facts)).toBe(true);
-    expect(isQuietPath(`${HOME}/Library/Application Support/Blackout/projects/p/assets/a.mov`, facts)).toBe(true);
+    expect(isQuietPath(`${HOME}/Library/Application Support/Eclipse/projects/p/assets/a.mov`, facts)).toBe(true);
   });
 
   it("is not quiet in Desktop, Documents, Downloads, iCloud Drive or another drive", () => {

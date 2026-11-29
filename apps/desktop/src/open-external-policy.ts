@@ -28,7 +28,7 @@ export function checkExternalUrl(value: unknown): string {
     throw new Error("That isn't a full web address, so it was not opened.");
   }
   if (!EXTERNAL_SCHEMES.includes(url.protocol)) {
-    throw new Error(`Blackout opens only web, mail and System Settings links; this ${url.protocol} link was not opened.`);
+    throw new Error(`Eclipse opens only web, mail and System Settings links; this ${url.protocol} link was not opened.`);
   }
   if ((url.protocol === "http:" || url.protocol === "https:") && !url.hostname) throw new Error("That web address has no host, so it was not opened.");
   return url.href;

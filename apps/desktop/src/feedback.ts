@@ -106,7 +106,7 @@ export class FeedbackService {
     if (input?.key !== undefined && key) {
       if (!KEY.test(key)) throw new FeedbackInputError('That does not look like an access key. Paste it exactly as GitHub showed it.');
       if (!this.deps.secure.isEncryptionAvailable()) {
-        throw new FeedbackInputError('This Mac cannot keep the key encrypted, so Blackout will not store it.');
+        throw new FeedbackInputError('This Mac cannot keep the key encrypted, so Eclipse will not store it.');
       }
     }
 
@@ -306,7 +306,7 @@ export class FeedbackService {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${key}`,
           'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': `Blackout/${this.deps.environment().version}`,
+          'User-Agent': `Eclipse/${this.deps.environment().version}`,
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

@@ -206,7 +206,7 @@ export function FeedbackDialog() {
                     />
                   </TextField>
 
-                  <ChoiceSelect label="Where in Blackout?" value={draft().area} options={AREA_CHOICES} onChange={(area) => update({ area })} />
+                  <ChoiceSelect label="Where in Eclipse?" value={draft().area} options={AREA_CHOICES} onChange={(area) => update({ area })} />
 
                   <For each={fields()}>
                     {(field) => (
@@ -271,7 +271,7 @@ export function FeedbackDialog() {
                         <div class="grid gap-2">
                           <img
                             src={picture()}
-                            alt="The Blackout window as it was when you asked to send feedback"
+                            alt="The Eclipse window as it was when you asked to send feedback"
                             class="max-h-44 w-full rounded-md border bg-black/40 object-contain"
                           />
                           <div class="flex items-center justify-between gap-2">

@@ -1,6 +1,6 @@
 # canvas_edit
 
-Change the planning Canvas ([`canvas.json`](../canvas.md)) of the project open in Blackout: add notes, sections, links, files and moments, move, resize and recolor items, and take the agent's own cards off the board. One call is one step: the Canvas page shows it at once, tags the new cards **Agent**, and **⌘Z** on the Canvas undoes it without touching what the user changed after it.
+Change the planning Canvas ([`canvas.json`](../canvas.md)) of the project open in Eclipse: add notes, sections, links, files and moments, move, resize and recolor items, and take the agent's own cards off the board. One call is one step: the Canvas page shows it at once, tags the new cards **Agent**, and **⌘Z** on the Canvas undoes it without touching what the user changed after it.
 
 | | |
 | --- | --- |
@@ -13,7 +13,7 @@ This is the way agents change `canvas.json`. Editing the file with your own file
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `project` | `string` | the project folder, absolute: the project open in Blackout, which is the folder the chat works in. Any other folder is refused |
+| `project` | `string` | the project folder, absolute: the project open in Eclipse, which is the folder the chat works in. Any other folder is refused |
 | `revision` | `string \| null` | the revision [`canvas_read`](./canvas-read.md) or the last `canvas_edit` returned; `null` when there was no `canvas.json` yet |
 | `actions` | 1-50 actions | run in order, written together or not at all |
 
@@ -26,7 +26,7 @@ This is the way agents change `canvas.json`. Editing the file with your own file
 | `add_note` | `text`, `color?`, `w?`, `h?`, placement | A note; markdown-lite text up to 20,000 characters. It starts tall enough for its text |
 | `update_note` | `id`, `text?`, `color?` | Replaces a note's text, its color, or both |
 | `add_section` | `title`, `color?`, `around?`, `w?`, `h?`, `near?`, `at?` | A titled area. With `around: [ids]` it is drawn around those items, which become its content |
-| `add_link` | `url`, `title?`, `file?`, placement | A link card. Blackout fetches the page's title, site, description and preview image before the card is written. `file` is a local copy of what it shows, such as a [`media_download`](./media.md) result's `path` |
+| `add_link` | `url`, `title?`, `file?`, placement | A link card. Eclipse fetches the page's title, site, description and preview image before the card is written. `file` is a local copy of what it shows, such as a [`media_download`](./media.md) result's `path` |
 | `add_file` | `path`, `name?`, `in?`, `out?`, placement | A card for a file or folder that exists, linked where it is. `in`/`out` (source seconds) make a moment of a video or audio file |
 | `move` | `id`, and `x` + `y`, or `near`, or `section` | Moves an item; a section carries the items inside it |
 | `resize` | `id`, `w`, `h` | |

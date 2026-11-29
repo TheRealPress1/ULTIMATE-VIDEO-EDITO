@@ -50,7 +50,7 @@ describe("LinkPreviews, pages", () => {
       image: "https://blog.example/images/hero.jpg",
     });
     const headers = fetch.mock.calls[0]![1].headers;
-    expect(headers["user-agent"]).toMatch(/^Blackout\//);
+    expect(headers["user-agent"]).toMatch(/^Eclipse\//);
     expect(headers.accept).toMatch(/^text\/html/);
   });
 

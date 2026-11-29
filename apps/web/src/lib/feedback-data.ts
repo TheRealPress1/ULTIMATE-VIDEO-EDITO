@@ -130,7 +130,7 @@ export function dialogDescription(status: Pick<FeedbackStatus, 'repo'>): string 
 
 /** What leaves the Mac with a report, said before it does. */
 export function sentWithReport(reporter: string | null, version: string, hasScreenshot: boolean): string {
-  const parts = [`your name${reporter ? ` (${reporter})` : ''}`, `Blackout ${version} and your Mac's system version`, 'which workspace was open'];
+  const parts = [`your name${reporter ? ` (${reporter})` : ''}`, `Eclipse ${version} and your Mac's system version`, 'which workspace was open'];
   return `Sent with it: ${parts.join(', ')}${hasScreenshot ? ', and the picture of the app window below' : ''}. Nothing else.`;
 }
 
@@ -142,10 +142,10 @@ export function submittedMessage(result: FeedbackSubmitResult): string {
 /** ---- Settings: the connection ---- */
 
 export const FEEDBACK_PURPOSE =
-  'Report a problem or an idea from inside Blackout. Reports go to a private GitHub repository chosen below, and you can follow each one here, with the replies.';
+  'Report a problem or an idea from inside Eclipse. Reports go to a private GitHub repository chosen below, and you can follow each one here, with the replies.';
 
 export const FEEDBACK_DISCLOSURE =
-  'What leaves this Mac, and only when you press Send: what you write in the form, your name, the Blackout and system versions, which workspace was open, and the picture of the app window if you keep it. The access key is stored encrypted on this Mac and is never shown again.';
+  'What leaves this Mac, and only when you press Send: what you write in the form, your name, the Eclipse and system versions, which workspace was open, and the picture of the app window if you keep it. The access key is stored encrypted on this Mac and is never shown again.';
 
 export const REPO_PATTERN = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
 export const KEY_PATTERN = /^[A-Za-z0-9_]{20,255}$/;
@@ -173,7 +173,7 @@ export const toConfigInput = (form: ConfigForm): FeedbackConfigInput => ({
 
 export function statusLine(status: FeedbackStatus | null | undefined): string {
   if (!status) return 'Reading the settings…';
-  if (!status.secureStorage && !status.hasKey) return 'This Mac cannot keep an access key encrypted, so Blackout will not store one.';
+  if (!status.secureStorage && !status.hasKey) return 'This Mac cannot keep an access key encrypted, so Eclipse will not store one.';
   if (status.configured) return `Reports go to ${status.repo} as ${status.reporter}.`;
   return 'Not set up yet. Add your name, the repository and the access key you were given.';
 }
@@ -217,4 +217,4 @@ export function readableBody(body: string): string {
 }
 
 /** Who wrote a reply: the tester, from inside the app, or the people reading the reports on GitHub. */
-export const commentAuthor = (comment: Pick<FeedbackComment, 'fromApp' | 'reporter'>): string => (comment.fromApp ? comment.reporter ?? 'Tester' : 'Blackout team');
+export const commentAuthor = (comment: Pick<FeedbackComment, 'fromApp' | 'reporter'>): string => (comment.fromApp ? comment.reporter ?? 'Tester' : 'Eclipse team');

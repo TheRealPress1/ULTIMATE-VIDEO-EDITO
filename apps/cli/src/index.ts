@@ -99,7 +99,7 @@ const program = new Command();
 program
   .name("cutroom")
   .description(
-    `The Blackout CLI: understand and edit footage.
+    `The Eclipse CLI: understand and edit footage.
 Analyze video/audio/images and compose assets.
 Use for any media analysis or video editing task. No ffmpeg needed.`)
   .version(version);

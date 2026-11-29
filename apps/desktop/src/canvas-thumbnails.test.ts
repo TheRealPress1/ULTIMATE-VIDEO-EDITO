@@ -252,7 +252,7 @@ describe("CanvasThumbnails, web images", () => {
     expect(await service.get({ url: "https://i.ytimg.com/vi/AbCdEfGhIj0/hqdefault.jpg", width: 300 })).toEqual({ data: JPEG, mime: "image/jpeg" });
     expect(await service.get({ url: "https://i.ytimg.com/vi/AbCdEfGhIj0/hqdefault.jpg#x", width: 1200 })).toEqual({ data: JPEG, mime: "image/jpeg" });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]![1].headers["user-agent"]).toMatch(/^Blackout\//);
+    expect(fetch.mock.calls[0]![1].headers["user-agent"]).toMatch(/^Eclipse\//);
 
     const restarted = thumbnails({ fetch: vi.fn(async () => { throw new Error("offline"); }) });
     expect(await restarted.service.get({ url: "https://i.ytimg.com/vi/AbCdEfGhIj0/hqdefault.jpg", width: 300 })).toEqual({ data: JPEG, mime: "image/jpeg" });

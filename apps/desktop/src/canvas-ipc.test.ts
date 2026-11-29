@@ -142,7 +142,7 @@ describe("saving pasted images", () => {
     const { save, finished } = saver();
     const footage = join(root, "Footage");
     await mkdir(footage);
-    await expect(save({ dir: footage, data: PNG, ext: "png" })).rejects.toThrow("not a Blackout project");
+    await expect(save({ dir: footage, data: PNG, ext: "png" })).rejects.toThrow("not an Eclipse project");
     await expect(save({ dir: "Nike ad", data: PNG, ext: "png" })).rejects.toThrow("Not a project folder");
     expect(await readdir(footage)).toEqual([]);
     expect(finished).toHaveBeenCalledTimes(2);

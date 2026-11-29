@@ -31,7 +31,7 @@ import { AudioCatalogStore } from "./audio-catalog";
 import { readEditingSkills } from "./editing-skills";
 import { DapiError, toolByName } from "@diffusionstudio/dapi";
 import { agentChatEndpoint, configureAgentChat, deleteProjectChats, stopAgentChat } from "./agent-chat";
-import { cliStatus, installCli, uninstallCli } from "./cli-install";
+import { cliStatus, healCliLink, installCli, uninstallCli } from "./cli-install";
 import { applyMcp, mcpStatus } from "./mcp-install";
 import { configureAnalytics, countCanvasEdits, track } from "./analytics";
 import { setupAppMenu } from "./menu";
@@ -57,6 +57,7 @@ import { configureMediaSearch } from "./media-search";
 import { configureMediaDownloads, findInstagramMedia, mediaTools } from "./media-download";
 import { createMediaBrowser } from "./media-browser";
 import { canvasServices, registerCanvasIpc } from "./canvas-ipc";
+import { registerOlderCopiesIpc } from "./older-copies";
 import { installWindowGuards } from "./window-guards";
 import { checkExternalUrl } from "./open-external-policy";
 import { configureYtDlp, ytDlp } from "./downloader";
@@ -118,7 +119,7 @@ const launchProfile = resolveLaunchProfile(
 );
 const squirrelLaunch = !launchProfile.isolated && handleSquirrelEvent();
 
-// The app's internal name, from before it was renamed Blackout. Electron names the Keychain item that
+// The app's first name, kept through its renames (Blackout, then Eclipse). Electron names the Keychain item that
 // protects stored secrets (Instagram, Gemini) after it, so changing it would lock the app out of them.
 // What people read is PRODUCT_NAME.
 app.setName("Cutroom");
@@ -763,7 +764,7 @@ if (squirrelLaunch) {
   mainBridge.handle(MAIN_CHANNELS.CLIPBOARD_PATHS, async () => clipboardPaths());
   mainBridge.handle(MAIN_CHANNELS.LOGS_GET, () => logBuffer);
   mainBridge.handle(MAIN_CHANNELS.AGENT_CHAT_ENDPOINT, () => agentChatEndpoint());
-  const isolatedSetupMessage = 'Use the normal Blackout profile to change system command or agent registrations.';
+  const isolatedSetupMessage = 'Use the normal Eclipse profile to change system command or agent registrations.';
   mainBridge.handle(MAIN_CHANNELS.MCP_STATUS, () => launchProfile.isolated ? { url: dapi.url, agents: [] } : mcpStatus());
   mainBridge.handle(MAIN_CHANNELS.MCP_APPLY, (request) => launchProfile.isolated
     ? { added: [], removed: [], failures: [...new Set([...request.add, ...request.remove])].map(id => ({ id, error: isolatedSetupMessage })) }
@@ -877,6 +878,7 @@ if (squirrelLaunch) {
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_PROBE, ({ path, request }) => mediaBrowser.probe(path, request));
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_CANCEL, ({ request }) => mediaBrowser.cancel(request));
   registerCanvasIpc(mainBridge, { userData: app.getPath("userData"), noteContent, startWrite, nativeImage, shell, version: app.getVersion() });
+  registerOlderCopiesIpc(mainBridge, { packaged: app.isPackaged, shell });
   mainBridge.handle(MAIN_CHANNELS.MEDIA_BROWSER_PICK_FOLDER, async () => {
     // Choosing only: no "New Folder" button, since the browser never writes.
     const options: Electron.OpenDialogOptions = { title: "Add a folder to Places", buttonLabel: "Add", properties: ["openDirectory"] };
@@ -946,7 +948,10 @@ if (squirrelLaunch) {
         }, null, 2) + '\n');
       }
     }).catch(error => console.error('[profile] Could not record isolated session:', error));
-    // MCP registration and CLI installation are explicit Settings actions.
+    // MCP registration and CLI installation are explicit Settings actions; only a
+    // `cutroom` link an earlier Cutroom.app or Blackout.app made is repointed here.
+    // A run on its own profile (--user-data-dir) never touches the user's system command.
+    if (!launchProfile.isolated) healCliLink();
     tray.start();
     // A newer yt-dlp, looked for at most daily and only for recent users.
     downloader.startBackgroundChecks();

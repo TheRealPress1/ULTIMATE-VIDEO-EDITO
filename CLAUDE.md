@@ -1,6 +1,6 @@
-# Blackout: notes for AI coding agents
+# Eclipse: notes for AI coding agents
 
-Blackout is a macOS-first Electron desktop video editor. A project is a folder holding a JSX composition (`index.tsx`), an `assets.yml` manifest and linked media. The editor draws and edits that composition, and a built-in assistant (the user's own Claude Code or Codex) edits it too. Direction: an editor for people who already edit well, with Premiere's vocabulary and keys. AI amplifies the editor, everything stays hand-editable, and every AI change is reviewable and undoable.
+Eclipse is a macOS-first Electron desktop video editor. A project is a folder holding a JSX composition (`index.tsx`), an `assets.yml` manifest and linked media. The editor draws and edits that composition, and a built-in assistant (the user's own Claude Code or Codex) edits it too. Direction: an editor for people who already edit well, with Premiere's vocabulary and keys. AI amplifies the editor, everything stays hand-editable, and every AI change is reviewable and undoable.
 
 ## Layout
 
@@ -12,7 +12,7 @@ Blackout is a macOS-first Electron desktop video editor. A project is a folder h
 
 ## Commands
 
-`npm install`, then `npm run dev:desktop -- --user-data-dir=<absolute path>`. Always give a development run a data folder of its own: without it the app shares the chats, settings and saved keys of an installed Blackout (see CONTRIBUTING.md). Then `npm run check`, `npm run test` and `npm run lint`. Run check and the tests before you commit, and eslint on the web files you changed.
+`npm install`, then `npm run dev:desktop -- --user-data-dir=<absolute path>`. Always give a development run a data folder of its own: without it the app shares the chats, settings and saved keys of an installed Eclipse (see CONTRIBUTING.md). Then `npm run check`, `npm run test` and `npm run lint`. Run check and the tests before you commit, and eslint on the web files you changed.
 
 ## Rules
 

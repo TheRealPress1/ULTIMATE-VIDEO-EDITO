@@ -12,7 +12,7 @@ import { installWindowGuards, isAppUrl } from "./window-guards";
 import type { BrowserWindow } from "electron";
 
 const DEV = { devUrl: "http://localhost:5173" };
-const PACKAGED = { indexFile: "/Applications/Blackout.app/Contents/Resources/app.asar/web/index.html" };
+const PACKAGED = { indexFile: "/Applications/Eclipse.app/Contents/Resources/app.asar/web/index.html" };
 
 describe("isAppUrl", () => {
   it("takes any page of the dev server's origin, and nothing else, in development", () => {
@@ -27,14 +27,14 @@ describe("isAppUrl", () => {
   });
 
   it("takes exactly the packaged index.html, whatever its hash or query, when packaged", () => {
-    expect(isAppUrl("file:///Applications/Blackout.app/Contents/Resources/app.asar/web/index.html", PACKAGED)).toBe(true);
-    expect(isAppUrl("file:///Applications/Blackout.app/Contents/Resources/app.asar/web/index.html#/canvas/p_1", PACKAGED)).toBe(true);
-    expect(isAppUrl("file:///Applications/Blackout.app/Contents/Resources/app.asar/web/index.html?a=b", PACKAGED)).toBe(true);
+    expect(isAppUrl("file:///Applications/Eclipse.app/Contents/Resources/app.asar/web/index.html", PACKAGED)).toBe(true);
+    expect(isAppUrl("file:///Applications/Eclipse.app/Contents/Resources/app.asar/web/index.html#/canvas/p_1", PACKAGED)).toBe(true);
+    expect(isAppUrl("file:///Applications/Eclipse.app/Contents/Resources/app.asar/web/index.html?a=b", PACKAGED)).toBe(true);
     // A file dropped on the window, another page of the bundle, and a path that climbs back out.
     expect(isAppUrl("file:///Users/someone/Downloads/page.html", PACKAGED)).toBe(false);
-    expect(isAppUrl("file:///Applications/Blackout.app/Contents/Resources/app.asar/web/other.html", PACKAGED)).toBe(false);
-    expect(isAppUrl("file:///Applications/Blackout.app/Contents/Resources/app.asar/web/x/../../index.html", PACKAGED)).toBe(false);
-    expect(isAppUrl("file://server/Applications/Blackout.app/Contents/Resources/app.asar/web/index.html", PACKAGED)).toBe(false);
+    expect(isAppUrl("file:///Applications/Eclipse.app/Contents/Resources/app.asar/web/other.html", PACKAGED)).toBe(false);
+    expect(isAppUrl("file:///Applications/Eclipse.app/Contents/Resources/app.asar/web/x/../../index.html", PACKAGED)).toBe(false);
+    expect(isAppUrl("file://server/Applications/Eclipse.app/Contents/Resources/app.asar/web/index.html", PACKAGED)).toBe(false);
     expect(isAppUrl("http://localhost:5173/", PACKAGED)).toBe(false);
   });
 

@@ -531,10 +531,10 @@ describe("a canvas.json that cannot be read", () => {
   it("shows a read that failed as the error, and loads once it reads", async () => {
     const main = fakeMain();
     main.files.set(`${DIR}/${CANVAS_FILE}`, textOf(note("a")));
-    main.hooks.readError = new Error("/p/Nike is not a Blackout project");
+    main.hooks.readError = new Error("/p/Nike is not an Eclipse project");
     const core = open(main);
     await settle();
-    expect(core.state()).toMatchObject({ status: "broken", error: expect.stringContaining("not a Blackout project") });
+    expect(core.state()).toMatchObject({ status: "broken", error: expect.stringContaining("not an Eclipse project") });
     expect(core.canKeepCanvas()).toBe(false);
     await expect(core.overwriteDisk()).rejects.toThrow("Reload the file first");
     main.hooks.readError = undefined;

@@ -103,7 +103,7 @@ const AddSection = z.object({
 const AddLink = z.object({
   action: z.literal("add_link"),
   id: newId,
-  url: CanvasWebUrlSchema.describe("an http or https address; Blackout fetches the page's title and preview image before the card is written"),
+  url: CanvasWebUrlSchema.describe("an http or https address; Eclipse fetches the page's title and preview image before the card is written"),
   title: z.string().max(CANVAS_TITLE_MAX).optional().describe("the card's title (default: the page's own)"),
   file: z
     .string()
@@ -192,7 +192,7 @@ export const canvasRead = defineTool({
   title: "Read the planning Canvas",
   description: `Read a project's planning Canvas (${CANVAS_FILE} at the project root; not the stage, the scene canvas or the Board): the free board the user fills with footage, images, documents, web links, notes and sections while planning a video. Returns every item in z-order with its stored fields: notes (text, color), sections (title; they hold the items fully inside them), file cards (path, kind video, image, audio, document, folder or other, optional name, and in/out seconds for a moment of a video) and link cards (url, title, site, description, preview image, optional local copy), each with its position and size in canvas units, by: "agent" on items an agent made, the section that holds it, and for files the absolute path to pass to analyze, grab, transcribe or probe, and whether the file is there. Also says whether the project's ${BRIEF_FILE} (the script and plan, which a Brief card shows) exists, and the revision to pass to canvas_edit. Always pass project, the folder this chat works in: the user can open another project while you work. Reads only.`,
   input: z.object({
-    project: ProjectFolder.describe("the project folder (absolute): the folder this chat works in; there is no default, since the project open in Blackout can change while you work"),
+    project: ProjectFolder.describe("the project folder (absolute): the folder this chat works in; there is no default, since the project open in Eclipse can change while you work"),
     section: ItemId.optional().describe("only the items inside this section (and the section itself)"),
     types: z.array(z.enum(CANVAS_ITEM_TYPES)).min(1).optional().describe("only items of these types: note, section, file, link"),
     limit: z
@@ -222,10 +222,10 @@ export const canvasRead = defineTool({
 export const canvasEdit = defineTool({
   name: "canvas_edit",
   title: "Change the planning Canvas",
-  description: `Change the planning Canvas (${CANVAS_FILE}) of the project open in Blackout, in one undoable step: the Canvas page shows the change at once, tags the new cards Agent, and ⌘Z there takes it back. Use this, never your own file tools, for every change to ${CANVAS_FILE}. Actions run in order: add_note, update_note, add_section (around: ids makes existing items its content), add_link (Blackout fetches the page's title and preview image first), add_file (a file or folder that exists, linked where it is; in/out seconds make a moment of a video or audio), move (x and y, or near, or section; a section carries the items inside it), resize, set_color (notes and sections) and remove (takes a card off the canvas, the file stays; only items marked by: "agent" unless force, and never the user's items unless they asked). New items land where a person would put them: near an item, inside a section, at a point, or right of everything. Pass the revision canvas_read returned: update_note, move, resize, set_color and remove need it, and a call with any of them fails when the canvas changed since (the user is working on it too), so read it again and redo the call; additions are placed on the canvas as it is when the call lands. Returns the new revision, a summary ("added 3 notes"), each action's item id, and the items as they now are.`,
+  description: `Change the planning Canvas (${CANVAS_FILE}) of the project open in Eclipse, in one undoable step: the Canvas page shows the change at once, tags the new cards Agent, and ⌘Z there takes it back. Use this, never your own file tools, for every change to ${CANVAS_FILE}. Actions run in order: add_note, update_note, add_section (around: ids makes existing items its content), add_link (Eclipse fetches the page's title and preview image first), add_file (a file or folder that exists, linked where it is; in/out seconds make a moment of a video or audio), move (x and y, or near, or section; a section carries the items inside it), resize, set_color (notes and sections) and remove (takes a card off the canvas, the file stays; only items marked by: "agent" unless force, and never the user's items unless they asked). New items land where a person would put them: near an item, inside a section, at a point, or right of everything. Pass the revision canvas_read returned: update_note, move, resize, set_color and remove need it, and a call with any of them fails when the canvas changed since (the user is working on it too), so read it again and redo the call; additions are placed on the canvas as it is when the call lands. Returns the new revision, a summary ("added 3 notes"), each action's item id, and the items as they now are.`,
   input: z
     .object({
-      project: ProjectFolder.describe("the project folder (absolute): the project open in Blackout, the folder this chat works in"),
+      project: ProjectFolder.describe("the project folder (absolute): the project open in Eclipse, the folder this chat works in"),
       revision: CanvasRevision.nullable()
         .optional()
         .describe(`the revision canvas_read (or the last canvas_edit) returned; null when there was no ${CANVAS_FILE} yet`),

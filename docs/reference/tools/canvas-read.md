@@ -49,11 +49,11 @@ A file card's `resolvedPath` goes straight to [`analyze`](./analyze.md), [`grab`
 
 ### Whether a file is there
 
-`exists` comes from a look at the file's entry that never reads it. Blackout looks only where that cannot make macOS ask the user for permission: inside the project, outside Desktop, Documents, Downloads, iCloud Drive and other drives, or in whichever of those the project itself lives in. Elsewhere `exists` is what the app learned this session (a file an agent added, say), or `null`. A `null` is not a missing file; inspecting it with a media tool will tell.
+`exists` comes from a look at the file's entry that never reads it. Eclipse looks only where that cannot make macOS ask the user for permission: inside the project, outside Desktop, Documents, Downloads, iCloud Drive and other drives, or in whichever of those the project itself lives in. Elsewhere `exists` is what the app learned this session (a file an agent added, say), or `null`. A `null` is not a missing file; inspecting it with a media tool will tell.
 
 ## Errors
 
 - `project` is missing or not an absolute path.
-- The folder is not a Blackout project.
+- The folder is not an Eclipse project.
 - `canvas.json` cannot be read (not JSON, over 1 MB, a newer format version). The Canvas page shows the same error with **Reload file** and, when the page has a canvas of its own to keep, **Keep my canvas (overwrite)**; nothing overwrites the file until the user picks one, or it is fixed by hand.
 - `section` names an item that is not on the canvas, or is not a section.

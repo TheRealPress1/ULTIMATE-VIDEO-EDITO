@@ -462,8 +462,8 @@ function PermissionNote(props: { place: string; places: BrowserPlace[]; onContin
   const name = () => props.places.find((place) => place.path === props.place)?.label ?? baseName(props.place);
   return (
     <div class="m-auto max-w-64 p-4 text-center">
-      <p class="text-foreground">macOS may ask whether Blackout can read “{name()}”.</p>
-      <p class="mt-2 text-muted-foreground">Blackout only reads folders you browse here. It never writes, moves or deletes anything in them.</p>
+      <p class="text-foreground">macOS may ask whether Eclipse can read “{name()}”.</p>
+      <p class="mt-2 text-muted-foreground">Eclipse only reads folders you browse here. It never writes, moves or deletes anything in them.</p>
       <Button class="mt-3" size="default" onClick={props.onContinue}>Continue</Button>
     </div>
   );
@@ -503,7 +503,7 @@ function FolderView(props: FolderViewProps) {
         <Match when={state() === "reading"}><p class="p-3 text-muted-foreground">Reading…</p></Match>
         <Match when={state() === "denied"}>
           <div class="p-3">
-            <p class="text-foreground">Blackout isn’t allowed to read this folder.</p>
+            <p class="text-foreground">Eclipse isn’t allowed to read this folder.</p>
             <p class="mt-1 text-muted-foreground">Allow it in System Settings › Privacy &amp; Security › Files and Folders, then try again.</p>
             <div class="mt-2 flex flex-wrap gap-1">
               <Button size="small" variant="secondary" onClick={() => void mainBridge.call(MAIN_CHANNELS.APP_OPEN_EXTERNAL, { url: PRIVACY_SETTINGS_URL })}>Open System Settings</Button>

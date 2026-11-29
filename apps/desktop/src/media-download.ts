@@ -152,7 +152,7 @@ const PROGRESS_TEMPLATE = "download:[cutroom] %(progress.downloaded_bytes)s %(pr
 
 export const WEB_MEDIA_REDIRECT =
   "This is an image or a web_media_search result, whose license web_media_download keeps. Download it with web_media_download instead.";
-const NO_DOWNLOADER = "This build of Blackout has no downloader, so platform links can't be downloaded. Ask the user for the file, or use web_media_download for openly licensed media.";
+const NO_DOWNLOADER = "This build of Eclipse has no downloader, so platform links can't be downloaded. Ask the user for the file, or use web_media_download for openly licensed media.";
 const PROJECT_GONE = "The project moved or closed during the download. Open it again and download again.";
 const PROJECT_SAVED = "The project was saved or moved during the download. Download again in the project where it is now.";
 const MYINSTANTS_LINK = "That isn't a MyInstants sound page (https://www.myinstants.com/<lang>/instant/<name>/). Search MyInstants with media_search for a sound's link.";
@@ -267,7 +267,7 @@ type OwnPost = {
 const LINK_EXPIRED = [400, 401, 403, 404, 410];
 
 /** Instagram's API gave one of the user's own posts no file; what that means, and what is left to try. */
-const OWN_NO_FILE = "Instagram gives apps no file for this post of the user's (a reel with licensed music has none), and it shows its pages only to downloaders that sign in, which Blackout doesn't. Ask the user for the original export, or to save the reel from the Instagram app, and add that file to the project.";
+const OWN_NO_FILE = "Instagram gives apps no file for this post of the user's (a reel with licensed music has none), and it shows its pages only to downloaders that sign in, which Eclipse doesn't. Ask the user for the original export, or to save the reel from the Instagram app, and add that file to the project.";
 
 /** What an expired Instagram file link comes to when a current one couldn't be had. */
 function expiredLink(status: number, asked: InstagramFreshPost): string {
@@ -535,7 +535,7 @@ export class MediaDownloadService {
     this.timeouts = { ...TIMEOUTS, ...options.timeouts };
     this.caps = { ...MEDIA_CAPS, ...options.caps };
     this.networkRetryMs = options.networkRetryMs;
-    this.userAgent = `Blackout/${options.version ?? "dev"} (desktop video editor)`;
+    this.userAgent = `Eclipse/${options.version ?? "dev"} (desktop video editor)`;
   }
 
   /**
@@ -582,7 +582,7 @@ export class MediaDownloadService {
   /** Stops every download as the app quits, removing their work folders at once. */
   dispose(): void {
     for (const job of this.jobs) {
-      job.controller.abort(new DapiError("canceled", "Blackout quit during the download."));
+      job.controller.abort(new DapiError("canceled", "Eclipse quit during the download."));
       if (job.work) rmSync(job.work, { recursive: true, force: true });
     }
     for (const entry of this.pending.values()) clearTimeout(entry.timer);
@@ -1043,7 +1043,7 @@ export class MediaDownloadService {
       mediaId: sound.slug,
       title: sound.title,
       pageUrl: sound.pageUrl,
-      downloader: "Blackout (MyInstants page)",
+      downloader: "Eclipse (MyInstants page)",
       reencoded: false,
       maxSeconds: MYINSTANTS_DURATION_MAX,
     };
@@ -1126,7 +1126,7 @@ export class MediaDownloadService {
       title: caption || `Instagram post ${mediaId}`,
       ...(post?.username ? { channel: `@${post.username}`, channelUrl: `https://www.instagram.com/${post.username}/` } : {}),
       pageUrl,
-      downloader: "Blackout (Instagram file)",
+      downloader: "Eclipse (Instagram file)",
       reencoded: false,
     };
   }

@@ -39,7 +39,7 @@ export const BRIEF_WRITE_MAX = CANVAS_MAX_BYTES;
  */
 const READ_MAX = 8 * 1024 * 1024;
 
-// The files that make a folder a Blackout project (projects.ts `describe`
+// The files that make a folder an Eclipse project (projects.ts `describe`
 // finds its entry among ENTRY_FILES, or package.json names it). Copied: that
 // module loads Electron.
 const PROJECT_MARKERS = ["package.json", "index.tsx", "index.ts", "index.jsx", "index.js"];
@@ -163,7 +163,7 @@ export class CanvasFiles {
     return next;
   }
 
-  /** `dir` as an absolute folder that is a Blackout project, or a thrown error saying why not. */
+  /** `dir` as an absolute folder that is an Eclipse project, or a thrown error saying why not. */
   async project(dir: string): Promise<string> {
     if (typeof dir !== "string" || !isAbsolute(dir) || dir.includes("\0")) throw new Error(`Not a project folder: ${String(dir)}`);
     const folder = resolve(dir);
@@ -174,7 +174,7 @@ export class CanvasFiles {
         if (!missing(error)) throw error;
       }
     }
-    throw new Error(`${folder} is not a Blackout project (no package.json or index.tsx).`);
+    throw new Error(`${folder} is not an Eclipse project (no package.json or index.tsx).`);
   }
 
   /** The text and digest at `path`, refusing anything but a regular file there. */

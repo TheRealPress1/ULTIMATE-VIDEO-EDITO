@@ -191,9 +191,9 @@ console.log("[dev:desktop] building desktop app…");
 npm(["run", "build", "--workspace=@diffusionstudio/desktop"]);
 console.log("[dev:desktop] starting desktop app…");
 // What follows `npm run dev:desktop --` goes to the app. Without a data folder of its own, this run reads and writes
-// the same chats, settings and saved keys as an installed Blackout.
+// the same chats, settings and saved keys as an installed Eclipse.
 const appArgs = process.argv.slice(2);
 if (!hasOwnProfile(appArgs)) {
-  console.log("[dev:desktop] note: this run shares the normal Blackout data folder. For a separate one: npm run dev:desktop -- --user-data-dir=/absolute/path");
+  console.log("[dev:desktop] note: this run shares the normal Eclipse data folder. For a separate one: npm run dev:desktop -- --user-data-dir=/absolute/path");
 }
 run("desktop", "electron-forge", forgeStartArgs(appArgs), join(ROOT, "apps", "desktop"));

@@ -6,6 +6,7 @@ import { Show, createEffect, createMemo, createResource, createSignal, onCleanup
 import { Navigate, useBeforeLeave, useLocation, useNavigate } from '@solidjs/router';
 import { toast } from 'somoto';
 
+import { OlderCopyNotice } from '@/components/older-copy-notice';
 import { CanvasBody } from '@/components/project-canvas/canvas-overlay';
 import { CanvasPageTopBar } from '@/components/project-canvas/canvas-page-top-bar';
 import { ProjectsSidebar, ProjectsSidebarCommands } from '@/components/project-canvas/projects-sidebar';
@@ -59,6 +60,7 @@ export function ProjectCanvasPage() {
   return (
     <div class="cutroom-app cutroom-canvas-page">
       <ProjectsSidebarCommands />
+      <OlderCopyNotice />
       <ProjectsSidebar collapsible activeId={project()?.id} onRenameActive={(name) => open()?.rename(name) ?? Promise.resolve()} />
       <Show when={!project.loading}>
         <Show when={project()} keyed fallback={<Navigate href="/" state={{ missing: target() }} />}>

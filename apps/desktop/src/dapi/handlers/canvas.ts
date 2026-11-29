@@ -191,7 +191,7 @@ function parsed(read: CanvasFileRead): { canvas: CanvasFile; warnings: string[] 
   // Writing over it would lose what the user can still repair; the page shows the same error.
   throw new DapiError(
     "invalid-input",
-    `${result.error} Blackout will not overwrite it: the Canvas page offers Reload file and Keep my canvas, or fix the file by hand.`,
+    `${result.error} Eclipse will not overwrite it: the Canvas page offers Reload file and Keep my canvas, or fix the file by hand.`,
   );
 }
 
@@ -211,12 +211,12 @@ async function editableProject(given: string, ctx: MainContext): Promise<{ proje
   const open = ctx.project?.() ?? null;
   const pinned = ctx.projectRoot?.() ?? null;
   if (!open) {
-    throw new DapiError("no-project", "No project is open in Blackout, and canvas_edit changes only the open project's Canvas. Ask the user to open the project first.");
+    throw new DapiError("no-project", "No project is open in Eclipse, and canvas_edit changes only the open project's Canvas. Ask the user to open the project first.");
   }
   if (!pinned || !(await stillPinned(open, pinned))) throw new DapiError("no-project", PROJECT_MOVED);
   const real = await realpath(resolve(given)).catch(() => null);
   if (real !== pinned) {
-    throw new DapiError("invalid-input", `canvas_edit changes only the project open in Blackout, ${open}; ${given} is another folder. Pass the folder this chat works in, or ask the user to open that project.`);
+    throw new DapiError("invalid-input", `canvas_edit changes only the project open in Eclipse, ${open}; ${given} is another folder. Pass the folder this chat works in, or ask the user to open that project.`);
   }
   return { project: resolve(open), real: pinned };
 }
@@ -237,7 +237,7 @@ async function lookUp(tools: CanvasToolDeps, given: string, project: string, rea
   if (!decision.allow) throw new DapiError("invalid-input", `${path}: ${decision.message}`);
   if (tools.mayRead && !(await tools.mayRead(path))) throw new DapiError("invalid-input", `${path}: ${POLICY_MESSAGES.sensitive}`);
   const status = await statPath(tools, path);
-  if (!status) throw new DapiError("not-found", `${path} cannot be read; macOS may not have let Blackout into that folder yet. Ask the user to add it by dropping it on the Canvas.`);
+  if (!status) throw new DapiError("not-found", `${path} cannot be read; macOS may not have let Eclipse into that folder yet. Ask the user to add it by dropping it on the Canvas.`);
   if (!status.exists) throw new DapiError("not-found", `No file or folder at ${path}. Add only what exists, by its full path.`);
   return status.directory ? { path: `${path}/`, kind: "folder" } : { path, kind: kindOfPath(path) };
 }
