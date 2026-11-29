@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   ARRIVAL_RENAME_HOLD_MS,
   byLastOpened,
+  carriesMark,
   foldText,
   groupProjects,
   isSidebarShortcut,
@@ -145,6 +146,19 @@ describe("readSidebarOpen", () => {
   it("is closed only when stored closed", () => {
     expect(readSidebarOpen(false)).toBe(false);
     for (const value of [true, null, undefined, "false", 0]) expect(readSidebarOpen(value)).toBe(true);
+  });
+});
+
+describe("carriesMark", () => {
+  it("carries the mark on Home, and on a Canvas while open", () => {
+    expect(carriesMark({ collapsible: false, open: false, inView: true })).toBe(true);
+    expect(carriesMark({ collapsible: true, open: true, inView: true })).toBe(true);
+  });
+
+  it("hands it back to the top bar when hidden or out of view", () => {
+    expect(carriesMark({ collapsible: true, open: false, inView: true })).toBe(false);
+    expect(carriesMark({ collapsible: true, open: true, inView: false })).toBe(false);
+    expect(carriesMark({ collapsible: false, open: true, inView: false })).toBe(false);
   });
 });
 

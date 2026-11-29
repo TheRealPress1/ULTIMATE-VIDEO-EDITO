@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The projects sidebar on Home and on a project's Canvas: a filter, New
+// The projects sidebar on Home and on a project's Canvas: the app's mark
+// (the top bar's while the sidebar is shown) and a filter, New
 // project and New folder, the folders (the dashboard's collections) with
 // their projects, then the rest. It lists the app's records and reads no
 // project folder, so the app opens without a permission prompt; a folder is
@@ -26,6 +27,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { BrandButton } from "@/components/top-bar/brand";
+import { hostMark } from "@/components/top-bar/brand-host";
 import { Icon } from "@/components/ui/icon";
 import { useCommand } from "@/context/commands";
 import { useReturnHere } from "@/hooks/use-project-route";
@@ -49,6 +52,7 @@ import {
 } from "@/projects";
 
 import {
+  carriesMark,
   groupProjects,
   isSidebarShortcut,
   projectLabel,
@@ -155,6 +159,10 @@ type ProjectsSidebarProps = {
    * navigates.
    */
   onOpenActive?: (destination: ProjectSurface) => void;
+  /** The editor's project, whose menu the mark at the head opens; without it the mark goes Home. */
+  menuProjectId?: string;
+  /** False while the page it is on is out of view (the Canvas over the editor, closed). */
+  inView?: boolean;
 };
 
 export function ProjectsSidebar(props: ProjectsSidebarProps) {
@@ -170,6 +178,12 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   const groups = createMemo(() => groupProjects(projects() ?? [], collections(), { query: query(), collapsed: collapsed() }));
   const hidden = () => props.collapsible === true && !sidebarOpen();
+  const carries = () => carriesMark({ collapsible: props.collapsible === true, open: sidebarOpen(), inView: props.inView !== false });
+
+  // Shown, it carries the mark, and the top bar leaves it out.
+  createEffect(() => {
+    if (carries()) onCleanup(hostMark());
+  });
 
   // Opened from Home, the editor's "back to the dashboard" returns there; between
   // projects the place the first one was opened from is kept.
@@ -246,6 +260,10 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   return (
     <aside id={SIDEBAR_ID} class="cutroom-projects-sidebar" aria-label="Projects" hidden={hidden()}>
+      <div class="cutroom-projects-head">
+      <Show when={carries()}>
+        <BrandButton projectId={props.menuProjectId} />
+      </Show>
       <div class="cutroom-projects-filter">
         <Icon name="search" />
         <input
@@ -270,6 +288,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
             <Icon name="close-remove-small" />
           </button>
         </Show>
+      </div>
       </div>
       <button type="button" class="cutroom-nav-item cutroom-projects-new" onClick={() => void create()}>
         <Icon name="plus-add" />

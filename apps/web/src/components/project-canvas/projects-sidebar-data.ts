@@ -119,6 +119,15 @@ export function readCollapsed(value: unknown): string[] {
 export const readSidebarOpen = (value: unknown): boolean => value !== false;
 
 /**
+ * Whether the sidebar draws the app's mark at its head, in the top bar's
+ * place (components/top-bar/brand-host.ts): while it is on screen, that is
+ * shown (always on Home, while open on a Canvas) on a page in view. The
+ * Canvas over the editor stays mounted once closed, but out of view.
+ */
+export const carriesMark = (state: { collapsible: boolean; open: boolean; inView: boolean }): boolean =>
+  state.inView && (!state.collapsible || state.open);
+
+/**
  * ⌥⌘S (Ctrl+Alt+S elsewhere), the Show/Hide Sidebar shortcut of macOS apps.
  * Matched by key code, since ⌥ changes the character the key types.
  */

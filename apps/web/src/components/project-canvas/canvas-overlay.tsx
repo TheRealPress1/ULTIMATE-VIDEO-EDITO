@@ -154,6 +154,8 @@ export function CanvasOverlay() {
           collapsible
           activeId={project.id()}
           onRenameActive={(name) => project.rename(name)}
+          menuProjectId={project.id()}
+          inView={canvasOverlayOpen()}
           onOpenActive={(destination) => {
             if (destination === "edit") closeCanvasOverlay();
           }}

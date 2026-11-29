@@ -3,9 +3,10 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The Canvas page's top bar: the app's navigation as on Home (the mark goes
-// Home: the project menu is the editor's), the projects sidebar's toggle,
-// the project's name to rename in place and the draft badge (⌘S saves),
-// and in the middle Canvas | Edit | Board.
+// Home: the project menu is the editor's; the sidebar carries it while
+// open), the projects sidebar's toggle, the project's name to rename in
+// place and the draft badge (⌘S saves), and at the right Canvas | Edit |
+// Board, where the editor has them too.
 
 import { WorkspaceTabs } from "@/components/workspace-tabs";
 import { DraftBadge, ProjectNameInput } from "@/components/sidebar-left/sidebar-left";
@@ -15,7 +16,7 @@ import { ProjectsSidebarToggle } from "./projects-sidebar";
 
 export function CanvasPageTopBar() {
   return (
-    <TopBar center={<WorkspaceTabs onCanvas />}>
+    <TopBar end={<WorkspaceTabs onCanvas />}>
       <span class="cutroom-topbar-rule" aria-hidden="true" />
       <ProjectsSidebarToggle />
       <ProjectNameInput class="cutroom-topbar-name w-auto field-sizing-content" />

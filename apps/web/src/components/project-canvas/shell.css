@@ -30,6 +30,11 @@
 /* The projects sidebar. */
 .cutroom-projects-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); flex: 0 0 var(--sidebar-width); min-height: 0; padding: 10px 8px 6px; overflow: hidden; background: var(--background); border-right: 1px solid var(--border); font-size: 12.5px; }
 .cutroom-projects-sidebar[hidden] { display: none; }
+/* Its head: the app's mark while the sidebar carries it (top-bar/brand-host.ts), then the filter in the room left. */
+.cutroom-projects-head { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.cutroom-projects-head > .cutroom-projects-filter { flex: 1; min-width: 0; }
+.cutroom-projects-head .cutroom-brand-menu { width: 30px; height: 30px; margin-left: 0; border-radius: 8px; }
+.cutroom-projects-head .cutroom-brand-mark { width: 26px; height: 26px; }
 .cutroom-projects-filter { display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 8px; border-radius: 7px; background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--muted-foreground); }
 .cutroom-projects-filter:focus-within { box-shadow: inset 0 0 0 1px var(--border-input); }
 .cutroom-projects-filter > svg { width: 16px; height: 16px; flex: none; }
