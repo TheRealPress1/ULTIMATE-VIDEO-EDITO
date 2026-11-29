@@ -12,6 +12,8 @@
    providers draw nothing), so the sidebar outlives a switch of project. */
 .cutroom-canvas-page { display: grid; width: 100%; height: 100vh; min-height: 0; overflow: hidden; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .cutroom-canvas-page > .cutroom-topbar { grid-column: 1 / -1; grid-row: 1; }
+/* On Windows the bar is the window's top row here (the editor draws a title bar above its own): keep the tabs at its end clear of the caption buttons drawn over its right. The width is 0 elsewhere. */
+.cutroom-canvas-page > .cutroom-topbar { padding-right: calc(12px + var(--titlebar-controls-width)); }
 .cutroom-canvas-page > .cutroom-projects-sidebar { grid-column: 1; grid-row: 2; }
 .cutroom-canvas-body { grid-column: 2; grid-row: 2; display: flex; min-width: 0; min-height: 0; }
 .cutroom-canvas-main { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); }

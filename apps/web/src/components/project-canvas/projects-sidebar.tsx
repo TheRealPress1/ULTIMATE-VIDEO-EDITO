@@ -52,7 +52,6 @@ import {
 } from "@/projects";
 
 import {
-  carriesMark,
   groupProjects,
   isSidebarShortcut,
   projectLabel,
@@ -161,7 +160,7 @@ type ProjectsSidebarProps = {
   onOpenActive?: (destination: ProjectSurface) => void;
   /** The editor's project, whose menu the mark at the head opens; without it the mark goes Home. */
   menuProjectId?: string;
-  /** False while the page it is on is out of view (the Canvas over the editor, closed). */
+  /** False while the page it is on is out of view (the Canvas over the editor, closed): the top bar draws the mark then. */
   inView?: boolean;
 };
 
@@ -178,9 +177,12 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   const groups = createMemo(() => groupProjects(projects() ?? [], collections(), { query: query(), collapsed: collapsed() }));
   const hidden = () => props.collapsible === true && !sidebarOpen();
-  const carries = () => carriesMark({ collapsible: props.collapsible === true, open: sidebarOpen(), inView: props.inView !== false });
-
-  // Shown, it carries the mark, and the top bar leaves it out.
+  // In view, it carries the mark and the top bar leaves it out. Hidden with
+  // its button it keeps it, out of sight: handed back, the mark would push
+  // the bar's start along and slide the button from under the pointer onto
+  // a label whose flyout opens on hover. Over the editor the mark is the
+  // project menu, whose shortcuts work wherever it is mounted.
+  const carries = () => props.inView !== false;
   createEffect(() => {
     if (carries()) onCleanup(hostMark());
   });

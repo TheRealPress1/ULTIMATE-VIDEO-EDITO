@@ -22,8 +22,8 @@ type TopBarProps = {
 /**
  * The bar across the top of every page. The mark and the three labels at its
  * left are the app's navigation: Home, Projects and Chats each open a flyout
- * when the pointer rests on them, so no column is kept for it. While a
- * projects sidebar is open its head carries the mark instead
+ * when the pointer rests on them, so no column is kept for it. Where a
+ * projects sidebar is in view its head carries the mark instead
  * (brand-host.ts). What the page itself has to offer follows the labels,
  * and the rest sits at the end.
  */
