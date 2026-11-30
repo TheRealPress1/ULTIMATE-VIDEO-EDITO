@@ -33,7 +33,7 @@ import { setProjectSurface } from "@/project-canvas/surface-preference";
 import { AgentBuddy, openBuddyChat } from "./agent-buddy";
 import { CanvasSurface } from "./canvas-surface";
 import { coverEditor, coveredLibrary } from "./canvas-overlay-data";
-import { ProjectsSidebar, ProjectsSidebarCommands, ProjectsSidebarToggle } from "./projects-sidebar";
+import { ProjectsSidebar, ProjectsSidebarCommands, ProjectsSidebarToggle, projectsSidebarOpen } from "./projects-sidebar";
 
 import "./shell.css";
 
@@ -51,10 +51,10 @@ export function CanvasBody(props: { session: CanvasSession; view: CanvasView }) 
   );
 }
 
-/** The projects sidebar's button, in the editor's top bar while the Canvas is open: where the Canvas page has it. */
+/** The projects sidebar's button, in the editor's top bar while the Canvas is open with its sidebar hidden: where the Canvas page has it. */
 export function CanvasOverlaySidebarToggle() {
   return (
-    <Show when={canvasOverlayOpen()}>
+    <Show when={canvasOverlayOpen() && !projectsSidebarOpen()}>
       <ProjectsSidebarToggle />
     </Show>
   );

@@ -3,8 +3,9 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The projects sidebar on Home and on a project's Canvas: the app's mark
-// (the top bar's while the sidebar is in view) beside New project, a
-// filter, New folder, the folders (the dashboard's collections) with
+// (the top bar's while the sidebar is in view) and, on a Canvas, the
+// button that hides it, a filter, the Projects heading with New project
+// and New folder, the folders (the dashboard's collections) with
 // their projects, then the rest. It lists the app's records and reads no
 // project folder, so the app opens without a permission prompt; a folder is
 // looked at only when its project is opened. What it lists and in which
@@ -96,9 +97,23 @@ function SidebarPanelIcon(props: { open: boolean }) {
   );
 }
 
-/** The top bar's button that hides and shows the sidebar on the Canvas page. */
+/**
+ * The button that hides and shows the sidebar on a Canvas: at the sidebar's
+ * head, beside the mark, while it is shown, and in the top bar while it is
+ * hidden, so there is always one in reach.
+ */
 export function ProjectsSidebarToggle() {
   const label = () => (sidebarOpen() ? "Hide projects" : "Show projects");
+  const toggle = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+    const pressed = event.currentTarget;
+    const focused = document.activeElement === pressed;
+    toggleProjectsSidebar();
+    // The pressed button went away with what it hid, or as the bar's copy
+    // it was: the focus goes on to the one now shown rather than to nothing.
+    if (focused && pressed.getClientRects().length === 0) {
+      [...document.querySelectorAll<HTMLElement>(`[aria-controls="${SIDEBAR_ID}"]`)].find((button) => button.getClientRects().length > 0)?.focus();
+    }
+  };
   return (
     <button
       type="button"
@@ -107,7 +122,7 @@ export function ProjectsSidebarToggle() {
       aria-expanded={sidebarOpen()}
       aria-controls={SIDEBAR_ID}
       title={`${label()} (${SHORTCUT.join("")})`}
-      onClick={toggleProjectsSidebar}
+      onClick={toggle}
     >
       <SidebarPanelIcon open={sidebarOpen()} />
     </button>
@@ -266,10 +281,9 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
         <Show when={carries()}>
           <BrandButton projectId={props.menuProjectId} />
         </Show>
-        <button type="button" class="cutroom-nav-item cutroom-projects-new" onClick={() => void create()}>
-          <Icon name="plus-add" />
-          <span>New project</span>
-        </button>
+        <Show when={props.collapsible}>
+          <ProjectsSidebarToggle />
+        </Show>
       </div>
       <div class="cutroom-projects-filter">
         <Icon name="search" />
@@ -298,7 +312,10 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
       </div>
       <div class="cutroom-chats-heading cutroom-projects-heading">
         <span>Projects</span>
-        <button type="button" aria-label="New folder" title="New folder" onClick={() => setAddingFolder(true)}>
+        <button type="button" class="cutroom-projects-add" aria-label="New project" title="New project" onClick={() => void create()}>
+          <Icon name="plus-add" class="size-4" />
+        </button>
+        <button type="button" class="cutroom-projects-add-folder" aria-label="New folder" title="New folder" onClick={() => setAddingFolder(true)}>
           <Icon name="navigation.folder" class="size-4" />
         </button>
       </div>

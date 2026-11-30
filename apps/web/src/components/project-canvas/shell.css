@@ -32,9 +32,8 @@
 /* The projects sidebar. */
 .cutroom-projects-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); flex: 0 0 var(--sidebar-width); min-height: 0; padding: 10px 8px 6px; overflow: hidden; background: var(--background); border-right: 1px solid var(--border); font-size: 12.5px; }
 .cutroom-projects-sidebar[hidden] { display: none; }
-/* Its head: the app's mark while the sidebar carries it (top-bar/brand-host.ts), then New project in the room left; the filter under them. */
-.cutroom-projects-head { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
-.cutroom-projects-head > .cutroom-projects-new { flex: 1; min-width: 0; }
+/* Its head: the app's mark while the sidebar carries it (top-bar/brand-host.ts), then, on a Canvas, the button that hides it; the filter under them. */
+.cutroom-projects-head { display: flex; flex-shrink: 0; align-items: center; gap: 4px; }
 .cutroom-projects-head + .cutroom-projects-filter { margin-top: 6px; }
 .cutroom-projects-head .cutroom-brand-menu { width: 30px; height: 30px; margin-left: 0; border-radius: 8px; }
 .cutroom-projects-head .cutroom-brand-mark { width: 26px; height: 26px; }
@@ -46,9 +45,10 @@
 .cutroom-projects-filter button { display: grid; width: 20px; height: 20px; flex: none; place-items: center; border-radius: 5px; }
 .cutroom-projects-filter button:hover { background: var(--accent); color: var(--foreground); }
 .cutroom-projects-filter button svg { width: 14px; height: 14px; }
-.cutroom-projects-sidebar .cutroom-projects-new { height: 32px; gap: 8px; font-size: 12.5px; }
-.cutroom-projects-sidebar .cutroom-projects-new > svg { width: 16px; height: 16px; }
-.cutroom-projects-sidebar .cutroom-projects-heading { padding: 12px 6px 4px 10px; font-size: 11px; }
+.cutroom-projects-sidebar .cutroom-projects-heading { justify-content: flex-start; gap: 2px; padding: 12px 6px 4px 10px; font-size: 11px; }
+/* New project right after the word, New folder at the far end. */
+.cutroom-projects-heading > .cutroom-projects-add { margin-left: 2px; }
+.cutroom-projects-heading > .cutroom-projects-add-folder { margin-left: auto; }
 .cutroom-projects-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
 .cutroom-projects-sidebar .cutroom-chat-row { height: 30px; margin-bottom: 1px; font-size: 12.5px; }
 .cutroom-projects-sidebar .cutroom-chat-more { top: 3px; }
