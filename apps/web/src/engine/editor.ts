@@ -25,7 +25,7 @@ import { VIEW_PROPS } from './view-props';
 import type { SceneNode } from '@diffusionstudio/runtime';
 import type { InspectValue, PropValue } from '@diffusionstudio/jsx';
 import type { Entity, World } from 'koota';
-import type { AuthoredTree, ProjectDocument, RuntimeDocument } from '@diffusionstudio/reconciler';
+import type { AuthoredElement, AuthoredTree, ProjectDocument, RuntimeDocument } from '@diffusionstudio/reconciler';
 
 /**
  * A property the editor changed, in the vocabulary of the JSX rather than of
@@ -135,12 +135,14 @@ export interface RemoveEdit {
 
 /**
  * One iteration of a loop as the canvas rendered it: for every element of the
- * loop body, by source, the props it came out with and (for a text) its
- * content, plus — for every iteration but the first, which keeps the body's
- * own names — the pending source its entity has been re-stamped with, so the
- * write can answer with the real one (see `isPendingSource`).
+ * loop body, by source, the props it came out with (and the names of those
+ * that will not travel, `unsent`: an attribute neither names came out
+ * undefined) and (for a text) its content, plus — for every iteration but the
+ * first, which keeps the body's own names — the pending source its entity has
+ * been re-stamped with, so the write can answer with the real one (see
+ * `isPendingSource`).
  */
-export type LoopIteration = Record<string, { props: Record<string, PropValue>; text?: string; pending?: string }>;
+export type LoopIteration = Record<string, { props: Record<string, PropValue>; unsent?: string[]; text?: string; pending?: string }>;
 
 /**
  * A `<For>`/`<Index>` the editor needs written out as its iterations, so that
@@ -214,13 +216,25 @@ function wireValue(value: unknown): PropValue | undefined {
 }
 
 /** `wireValue` over a whole authored element, dropping what will not travel. */
-export function wireProps(props: Record<string, unknown>): Record<string, PropValue> {
+function wireProps(props: Record<string, unknown>): Record<string, PropValue> {
 	const wired: Record<string, PropValue> = {};
 	for (const [name, value] of Object.entries(props)) {
 		const wire = wireValue(value);
 		if (wire !== undefined) wired[name] = wire;
 	}
 	return wired;
+}
+
+/**
+ * What one element of a loop's iteration rendered, as an unroll carries it.
+ * What `wireProps` drops is named apart, so the writer can tell a prop that
+ * came out undefined (it is not among an element's props at all: an optional
+ * field) from one that will not travel.
+ */
+export function iterationRecord(element: AuthoredElement): LoopIteration[string] {
+	const props = wireProps(element.props);
+	const unsent = Object.keys(element.props).filter((name) => !(name in props));
+	return { props, unsent, ...(element.text === undefined ? {} : { text: element.text }) };
 }
 
 /**
@@ -696,7 +710,7 @@ export class DocumentEditor {
 					// A loop within the loop, or an element the file does not
 					// know, or one the body renders twice: not spellable.
 					if (!memberSource || !stamped(member) || memberSource in iteration) return undefined;
-					iteration[memberSource] = { props: wireProps(authored.props), ...(authored.text === undefined ? {} : { text: authored.text }) };
+					iteration[memberSource] = iterationRecord(authored);
 				}
 			}
 			iterations.push(iteration);

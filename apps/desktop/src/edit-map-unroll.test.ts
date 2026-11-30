@@ -69,6 +69,10 @@ const rendered = (props: (index: number, id: string) => Props = (index) => SHOT_
   })));
 };
 
+/** `iterations` as a canvas sends them that names the props it could not send (see `SourceIteration`). */
+const saying = (iterations: SourceIteration[], unsent: string[] = []): SourceIteration[] =>
+  iterations.map((iteration) => Object.fromEntries(Object.entries(iteration).map(([source, record]) => [source, { ...record, unsent }])));
+
 /** The `__map` stamps the compile gives the elements of `text`, by id. */
 const compiledStamps = async (text: string): Promise<Record<string, string>> => {
   const compiled = await transformAsync(text, {
@@ -228,6 +232,29 @@ const TITLE = "Cut";
     ].join("\n        "), header));
   });
 
+  it("writes an item without an attribute it came out undefined for: a field some items leave out", async () => {
+    const header = `const SHOTS = [
+  { src: "a.mp4", sourceIn: 0 },
+  { src: "b.mp4" },
+  { src: "c.mp4", sourceIn: 1.5 },
+];
+const VOLUME = undefined;
+`;
+    // `muted` leans on the item and no item has it; `volume` leans on nothing, and stays.
+    const list = `{SHOTS.map((shot) => <video id="clip" src={shot.src} sourceIn={shot.sourceIn} muted={shot.muted} volume={VOLUME} />)}`;
+    await write(project(list, header));
+    const iterations = saying(rendered((index): Props => index === 1 ? { src: "b.mp4" } : { src: SHOT_PROPS[index]!.src, sourceIn: SHOT_PROPS[index]!.sourceIn }));
+
+    const result = await applyEdits({ dir, strict: true }, [unroll(project(list, header), iterations)]);
+
+    expect(result.unrolled).toEqual([`${FILE}:clip`]);
+    expect(await read()).toBe(project([
+      `<video id="clip" src="a.mp4" sourceIn={0} volume={VOLUME} />`,
+      `<video id="clip-2" src="b.mp4" volume={VOLUME} />`,
+      `<video id="clip-3" src="c.mp4" sourceIn={1.5} volume={VOLUME} />`,
+    ].join("\n        "), header));
+  });
+
   it("names a copy past a name the file already has, and drops an id the item computed", async () => {
     const list = `{SHOTS.map((shot, i) => <video id={\`clip-\${i}\`} src={shot.src} id="clip" />)}`;
     const text = project(list).replace(`<text id="title"`, `<audio id="clip-2" src="music.mp3" />\n      <text id="title"`);
@@ -306,12 +333,18 @@ export default () => <scene id="scene"><sequence id="row">{clips}</sequence></sc
     expect(await read()).toBe(text);
   });
 
-  it("is declined for an attribute that leans on the item and that the canvas has no value for", async () => {
+  // Code is the item's in each copy, and the canvas cannot send it; an older canvas did not say which props it left out.
+  it.each<[string, string[] | undefined]>([
+    ["that the canvas could not send", ["draw"]],
+    ["that a canvas which did not say what it left out has no value for", undefined],
+  ])("is declined for an attribute that leans on the item and %s", async (_, unsent) => {
     const list = `{SHOTS.map((shot) => <video id="clip" src={shot.src} draw={() => shot.end} />)}`;
     await write(project(list));
     expect(mapDecline((await compiledStamps(project(list))).clip!)).toBeUndefined();
+    const sent = rendered((index) => ({ src: SHOT_PROPS[index]!.src }));
+    const iterations = unsent ? saying(sent, unsent) : sent;
 
-    const result = await applyEdits({ dir, strict: true }, [unroll(project(list), rendered((index) => ({ src: SHOT_PROPS[index]!.src })))]);
+    const result = await applyEdits({ dir, strict: true }, [unroll(project(list), iterations)]);
 
     expect(result).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "unsupported" } });
     expect(await read()).toBe(project(list));

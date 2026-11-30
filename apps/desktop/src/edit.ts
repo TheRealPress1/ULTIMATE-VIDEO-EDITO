@@ -506,6 +506,13 @@ function boundNames(callback: LoopCallback): Set<string> {
   return names;
 }
 
+/**
+ * Whether the canvas said an iteration's element came out with no value for
+ * the prop `name`, rather than one it could not send (see `SourceIteration`).
+ */
+const cameOutWithout = (record: SourceIteration[string], name: string): boolean =>
+  !(name in record.props) && record.unsent !== undefined && !record.unsent.includes(name);
+
 /** Whether an attribute's value mentions any of `names`. */
 function mentions(attribute: JsxAttribute, names: Set<string>): boolean {
   const initializer = attribute.getInitializer();
@@ -1198,8 +1205,9 @@ class SourceWriter {
    * came from. An attribute that does not lean on the item and came out the
    * same for every item stays as it was written (`x={MARGIN}`, an `@inspect`
    * variable, which goes on driving every copy), and so does a text that does
-   * not. The first copy keeps the body's ids; the others are named after them
-   * (`clip-2`, `clip-3`), and answered for in `ids`.
+   * not. A copy goes without an attribute its iteration came out undefined
+   * for (an optional field). The first copy keeps the body's ids; the others
+   * are named after them (`clip-2`, `clip-3`), and answered for in `ids`.
    *
    * Returns why it would not, and leaves the tree as it was, when the loop is
    * not the one the canvas rendered any more (`stale`): the element is gone or
@@ -1210,8 +1218,8 @@ class SourceWriter {
    * rather than returns JSX, a body with anything but composition elements in
    * it (a component's props are its own, and control flow renders on its own
    * terms) — an element of the body with no name, an attribute that leans on
-   * the item and that the canvas did not report a value for, or an iteration
-   * the canvas knows less about than the body asks.
+   * the item and that the canvas has no value for (code, which it cannot
+   * send), or an iteration the canvas knows less about than the body asks.
    */
   private unrollLoop(
     file: string,
@@ -1263,10 +1271,13 @@ class SourceWriter {
     // Checked before anything is touched: every element of the body is a named
     // element every iteration accounts for, and keeps no attribute that would
     // be left pointing at the item. Noted on the way: what each says the same
-    // for every item without leaning on it, which its copies keep as written.
+    // for every item without leaning on it, which its copies keep as written,
+    // and what came out undefined for some items, which their copies go
+    // without.
     const bodyTags = roots.flatMap(tagsIn);
     const bodyIds: string[] = [];
     const kept = new Map<string, Set<string>>();
+    const optional = new Map<string, Set<string>>();
     const keptText = new Set<string>();
     for (const bodyTag of bodyTags) {
       const id = idOf(bodyTag);
@@ -1279,6 +1290,7 @@ class SourceWriter {
       // known to say what it was written to.
       const spread = bodyTag.getAttributes().some((attribute) => attribute.isKind(SyntaxKind.JsxSpreadAttribute));
       const same = new Set<string>();
+      const absent = new Set<string>();
       for (const attribute of bodyTag.getAttributes()) {
         if (!attribute.isKind(SyntaxKind.JsxAttribute)) continue;
         const name = attribute.getNameNode().getText();
@@ -1288,9 +1300,18 @@ class SourceWriter {
           if (!spread && !leans && records.every((record) => samePropValue(record.props[name]!, records[0]!.props[name]!))) same.add(name);
           continue;
         }
+        // Undefined for some items (`sourceIn={shot.sourceIn}`, a field some
+        // shots leave out), or for all: as written it would lean on an item no
+        // copy has, so it goes, and the copies say what the others rendered.
+        // What leans on nothing and came out undefined for every item stays.
+        if (records.every((record) => name in record.props || cameOutWithout(record, name))) {
+          if (leans || records.some((record) => name in record.props)) absent.add(name);
+          continue;
+        }
         if (leans) return "unsupported";
       }
       kept.set(id, same);
+      optional.set(id, absent);
 
       const element = elementOf(bodyTag);
       if (
@@ -1362,6 +1383,12 @@ class SourceWriter {
         for (let attribute = stray(); attribute; attribute = stray()) attribute.remove();
         for (const [name, value] of Object.entries(record.props)) {
           if (!kept.get(bodyId)!.has(name)) setProp(found(), name, value);
+        }
+        for (const name of optional.get(bodyId)!) {
+          if (name in record.props) continue;
+          const named = () => found().getAttributes().find((attribute) =>
+            attribute.isKind(SyntaxKind.JsxAttribute) && attribute.getNameNode().getText() === name);
+          for (let attribute = named(); attribute; attribute = named()) attribute.remove();
         }
 
         const element = elementOf(found());

@@ -149,6 +149,30 @@ describe('an edit to one item of a <For>', () => {
     expect(captureComposition(world)).toEqual(recordComposition(await compile(written)));
   });
 
+  it('saves an item without what it came out undefined for, a field some items leave out', async () => {
+    const header = `const SHOTS: { src: string; start: number; end: number; sourceIn?: number }[] = [
+  { src: "a.mp4", start: 0, end: 3, sourceIn: 0 },
+  { src: "b.mp4", start: 3, end: 7 },
+  { src: "c.mp4", start: 7, end: 12.367, sourceIn: 1.5 },
+];
+`;
+    await open(project(FOR, header));
+
+    getDocumentEditor(world).editProperty(clips()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+
+    const written = await source();
+    const ids = clips().map((clip) => clip.get(Source)!.value.slice('index.tsx:'.length));
+    expect(written).toBe(project([
+      `<video id="clip" src="a.mp4" start={0} end={3} sourceIn={0} />`,
+      `<video id="${ids[1]}" src="b.mp4" start={3} end={6} />`,
+      `<video id="${ids[2]}" src="c.mp4" start={7} end={12.367} sourceIn={1.5} />`,
+    ].join('\n          '), header));
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(projectSaveState(dir).status).toBe('saved');
+    expect(captureComposition(world)).toEqual(recordComposition(await compile(written)));
+  });
+
   it('saves it over what the canvas\'s own earlier writes made of the file', async () => {
     await open(project(FOR));
     const editor = getDocumentEditor(world);

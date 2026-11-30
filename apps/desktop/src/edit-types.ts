@@ -104,8 +104,14 @@ export interface SourceRemove {
  * that iteration's copy of the element by; the write answers with the real
  * one in `ids`. The first iteration keeps the body's own names, so it carries
  * none.
+ *
+ * `unsent` names the props it came out with that no file can spell (code, an
+ * object of the runtime's), which `props` leaves out: an attribute that has
+ * neither came out undefined for this item (an optional field), and its copy
+ * is written without it. A canvas from before `unsent` sent none, and said
+ * nothing either way; an attribute without a value there is not dropped.
  */
-export type SourceIteration = Record<string, { props: Record<string, PropValue>; text?: string; pending?: string }>;
+export type SourceIteration = Record<string, { props: Record<string, PropValue>; unsent?: string[]; text?: string; pending?: string }>;
 
 /**
  * Replaces the `<For>`/`<Index>` around the element named by `source` with

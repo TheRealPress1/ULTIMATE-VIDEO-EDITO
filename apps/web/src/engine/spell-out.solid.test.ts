@@ -183,6 +183,17 @@ const clips = kept.map((range) => {
       'clip',
     ],
     [
+      'over items that leave a field out',
+      `{SHOTS.map((shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} sourceIn={shot.sourceIn} muted={shot.muted} />)}`,
+      `const SHOTS: { src: string; start: number; end: number; sourceIn?: number; muted?: boolean }[] = [
+  { src: "a.mp4", start: 0, end: 3, sourceIn: 0 },
+  { src: "b.mp4", start: 3, end: 7 },
+  { src: "c.mp4", start: 7, end: 12.367, sourceIn: 1.5 },
+];
+`,
+      'clip',
+    ],
+    [
       'of titles computed from the item',
       `{["one", "two", "three"].map((word, i) => <text id="clip" start={i} end={i + 1}>{word.toUpperCase()}</text>)}`,
       '',

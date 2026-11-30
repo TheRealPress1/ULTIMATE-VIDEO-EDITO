@@ -23,7 +23,7 @@ import { mapDecline, parseSource } from '@diffusionstudio/jsx';
 import { authoredElement } from '@diffusionstudio/reconciler';
 import { getEntityChildren, getEntityTree, getParentEntity, Mapped, Source } from '@diffusionstudio/runtime';
 
-import { getDocumentEditor, nextPendingSource, wireProps } from './editor';
+import { getDocumentEditor, iterationRecord, nextPendingSource } from './editor';
 import { stageDifference } from './external-edit';
 import { isGenerated } from './generated';
 
@@ -152,7 +152,7 @@ function gather(world: World, entity: Entity): Gathered | Refused {
 			if (!authored) continue;
 			const memberSource = member.get(Source)?.value;
 			if (!memberSource || !stamped(member) || memberSource in iteration) return refusal('uneven');
-			iteration[memberSource] = { props: wireProps(authored.props), ...(authored.text === undefined ? {} : { text: authored.text }) };
+			iteration[memberSource] = iterationRecord(authored);
 			own.push(member);
 		}
 		members.push(own);
