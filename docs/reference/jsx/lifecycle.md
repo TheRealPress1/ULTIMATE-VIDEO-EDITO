@@ -16,6 +16,8 @@ The other direction is the point of the [`id`](./module.md#ids) on every element
 
 What the editor writes is what it changed. Elements it inserted or moved are written as new JSX; an element rendered inside a `<For>` is unrolled into one element per iteration first, since a single element cannot hold one iteration's value. A `<For>` the editor cannot unroll is left as it is, and the hand edit is not saved: for example one whose callback has statements before its `return`, one with a component or a nested loop in its body, one inside a `.map` that renders it more than once, or one in a file that something other than the editor changed since the editor last read it.
 
+A `.map` is not written out on its own. Its items share one element, so a hand edit to one of them is refused: it would change every item. The person can choose **Make clips editable**, on that refusal or in a clip's right-click menu, and the editor writes the list out as one element per item, with the values each one renders and an id of its own (`clip`, `clip-2`, `clip-3`). The array the list read from stays in the file, unused. Where the editor cannot copy the list element by element, it says why and suggests asking the agent instead. Making clips editable is one step in the undo history: undoing it puts the list back as it was, unless the clips or the file have changed since in a way undo does not take back.
+
 ## `useTicker`
 
 A project can subscribe to the timeline instead of reaching for wall-clock timers:

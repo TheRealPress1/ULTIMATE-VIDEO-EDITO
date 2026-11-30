@@ -21,7 +21,8 @@ import type { CompileResult, SourceContext, SourceEdit, WritePlan } from "./edit
  * renders can come from any file of the project (a list imported from
  * another), and the canvas has to know the project still renders what it
  * shows before it trusts the plan. The lineage is only read: a text no write
- * left in the file vouches for nothing (see `WriteLineage`).
+ * left in the file vouches for nothing (see `WriteLineage`). So is what the
+ * canvas's writes spelled out (see `SpellLedger`): nothing was, here.
  */
 export async function planWrite(
   context: SourceContext,
@@ -29,11 +30,12 @@ export async function planWrite(
   compile: (texts: ReadonlyMap<string, string>) => Promise<CompileResult>,
 ): Promise<WritePlan> {
   const texts = new Map<string, string>();
-  const { lineage } = context;
+  const { lineage, spellings } = context;
   const result = await applyEdits({
     ...context,
     strict: true,
     ...(lineage ? { lineage: { note: () => {}, descends: (path, text, digest) => lineage.descends(path, text, digest) } } : {}),
+    ...(spellings ? { spellings: { note: () => {}, forget: () => {}, get: (path, source) => spellings.get(path, source) } } : {}),
     onWrite: undefined,
     commit: async (files) => {
       for (const { path, after } of files) texts.set(path, after);

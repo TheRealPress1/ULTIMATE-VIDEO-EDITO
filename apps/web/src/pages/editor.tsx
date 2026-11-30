@@ -31,6 +31,7 @@ import { mount } from '@diffusionstudio/reconciler';
 import { getDocumentEditor } from '@/engine/editor';
 import { applyExternalEdit } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
+import { setSpellOutHost } from '@/engine/make-editable';
 import { setInspectEntries } from '@/engine/inspect';
 import { attachLibrary, isLibraryFile } from '@/engine/library';
 import { isCanvasFile } from '@/project-canvas/canvas-session-data';
@@ -41,13 +42,14 @@ import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
 import { isCacheFile } from '@diffusionstudio/assets';
 import { createEditWriter, flushProjectEdits, projectEditRevision, projectSaveState, recoverProjectEdits } from '@/projects/edits';
-import { compileProject, isWindowsDesktop, refreshProject, watchProject } from '@/projects/host';
+import { compileProject, isWindowsDesktop, planProjectWrite, refreshProject, watchProject } from '@/projects/host';
 import { captureProjectCover } from '@/projects/cover';
 import { useProject } from "@/context/project";
 import { useEngineContext } from "@/engine";
 import { ProjectSafety } from '@/components/project-safety';
 import { EditorTools } from '@/components/editor-tools';
 import { PlaybackProxyStatus } from '@/components/playback-proxy-status';
+import { useMakeEditableNotices } from '@/components/commands';
 import { disposePlaybackProxyService } from '@/engine/playback-proxy';
 
 import type { Mount } from '@diffusionstudio/reconciler';
@@ -63,6 +65,7 @@ export function EditorPage() {
   const world = useWorld();
   const engine = useEngineContext();
   const { exportScene, exporting } = useExport();
+  const listNotices = useMakeEditableNotices();
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [conversationWidth, setConversationWidth] = createSignal(360);
   const [resizingConversation, setResizingConversation] = createSignal(false);
@@ -157,6 +160,12 @@ export function EditorPage() {
     const library = attachLibrary(world, dir);
     // The project's own settings (package.json `diffusion`), next to the scene.
     const config = attachProjectConfig(world, dir, false);
+    // What making a list's clips editable needs of this page (see engine/spell-out).
+    setSpellOutHost(world, {
+      reactive: () => mounted?.reactive() ?? true,
+      flush: () => flushProjectEdits(dir),
+      plan: (edits) => planProjectWrite(dir, edits),
+    });
 
     const unmount = (): void => {
       // Before the entities go: what the editor changed is still owed to the
@@ -205,12 +214,12 @@ export function EditorPage() {
       });
       const editor = getDocumentEditor(world);
       const stopWriting = editor.onWrite((edit) => writer?.push(edit));
-      const stopRefusing = editor.onRefuse((reason) => {
+      const stopRefusing = editor.onRefuse((reason, entities) => {
         const now = Date.now();
         if (now - lastRefusal[reason] < 3000) return;
         lastRefusal[reason] = now;
         if (reason === 'locked') toast.error('This is locked', { description: 'Unlock it with the padlock beside its name to edit it by hand.' });
-        else toast.error("This can't be edited by hand", { description: "The project's code generates it from a list, so one edit would change every copy. Ask the agent to change it." });
+        else listNotices.refused(entities);
       });
       unlisten = () => { stopWriting(); stopRefusing(); };
       // A mount comes from the file: edits recorded against the document it
@@ -313,6 +322,7 @@ export function EditorPage() {
 
     onCleanup(() => {
       disposed = true;
+      setSpellOutHost(world, undefined);
       disposeFootageService(world, dir);
       disposeVisualService(world, dir);
       disposePlaybackProxyService(world, dir);

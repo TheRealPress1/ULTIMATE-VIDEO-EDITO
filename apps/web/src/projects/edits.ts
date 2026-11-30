@@ -4,12 +4,13 @@
 
 
 import { getDocumentEditor } from '@/engine/editor';
+import { VIEW_PROPS } from '@/engine/view-props';
 import { toast } from 'somoto';
 import { createSignal } from 'solid-js';
 
 import { writeProject } from './host';
 
-import type { DocumentEditor, EntityEdit, InsertEdit, MoveEdit, RemoveEdit, UnrollEdit, VariableEdit } from '@/engine/editor';
+import type { DocumentEditor, EntityEdit, InsertEdit, MoveEdit, RemoveEdit, RerollEdit, UnrollEdit, VariableEdit } from '@/engine/editor';
 import type { SourceEdit, WriteResult } from './host';
 import type { World } from 'koota';
 
@@ -106,6 +107,8 @@ interface EditJournal {
 	variables: [string, VariableEdit][];
 	inflight: string[];
 	sent: UnrollEdit[];
+	/** Absent from a journal an older build kept. */
+	rerolls?: [string, RerollEdit][];
 }
 
 const journalKey = (dir: string): string => `cutroom:pending-edits:v1:${dir}`;
@@ -174,6 +177,12 @@ class EditWriter {
 	// (its entities go back to the loop) rather than discarded like a failed
 	// insert: the loop still renders them, it just cannot be written to.
 	private sent: UnrollEdit[] = [];
+	// Lists an undo put back, by the unroll's source. Last in a write: what the
+	// undos before it said of the copies (a trim taken back) is what the write
+	// holds the copies against. An unroll of the same list is never pending
+	// beside one: the two cancel out (see `push`).
+	private rerolls = new Map<string, RerollEdit>();
+	private sentRerolls: RerollEdit[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private disposed = false;
 	private running: Promise<void> | undefined;
@@ -196,6 +205,7 @@ class EditWriter {
 			this.variables = new Map(journal.variables);
 			this.inflight = new Set(journal.inflight);
 			this.sent = journal.sent;
+			this.rerolls = new Map(journal.rerolls ?? []);
 		}
 		const entries = writers.get(dir) ?? new Set();
 		entries.add(this);
@@ -210,7 +220,7 @@ class EditWriter {
 	}
 
 	private hasPending(): boolean {
-		return !!(this.unrolls.size || this.inserts.size || this.moves.size || this.pending.size || this.texts.size || this.removes.size || this.variables.size);
+		return !!(this.unrolls.size || this.inserts.size || this.moves.size || this.pending.size || this.texts.size || this.removes.size || this.variables.size || this.rerolls.size);
 	}
 
 	/** Records an edit; the write follows once edits stop arriving. */
@@ -219,7 +229,13 @@ class EditWriter {
 		editRevisions.set(this.dir, projectEditRevision(this.dir) + 1);
 
 		if (edit.kind === 'unroll') {
-			this.unrolls.set(edit.source, edit);
+			const reroll = edit.mapped ? this.rerolls.get(edit.source) : undefined;
+			if (reroll) this.cancel(reroll, edit, 'unroll');
+			else this.unrolls.set(edit.source, edit);
+		} else if (edit.kind === 'reroll') {
+			const unroll = this.unrolls.get(edit.source);
+			if (unroll?.mapped) this.cancel(edit, unroll, 'reroll');
+			else this.rerolls.set(edit.source, edit);
 		} else if (edit.kind === 'insert') {
 			this.inserts.set(edit.source, edit);
 		} else if (edit.kind === 'remove') {
@@ -286,6 +302,7 @@ class EditWriter {
 			unrolls: [...this.unrolls], inserts: [...this.inserts], moves: [...this.moves],
 			props: [...this.pending], texts: [...this.texts], removes: [...this.removes],
 			variables: [...this.variables], inflight: [...this.inflight], sent: this.sent,
+			rerolls: [...this.rerolls],
 		};
 		try { localStorage.setItem(journalKey(this.dir), JSON.stringify(journal)); }
 		catch (error) { throw new Error(`Could not keep an edit recovery record: ${error instanceof Error ? error.message : String(error)}. Keep this project open and retry saving.`); }
@@ -396,6 +413,32 @@ class EditWriter {
 		}
 	}
 
+	/**
+	 * A list put back and spelled out again (an undo and its redo, or a redo
+	 * and its undo) before the second reached the file, which the two leave as
+	 * it was: neither is written. Spelled out again, the items take back the
+	 * names the file has for their copies. Put back, what was addressed to the
+	 * copies meanwhile goes, and so does what was addressed to the first item's
+	 * element, which is the list's in the file: written, it would go to every item.
+	 */
+	private cancel(reroll: RerollEdit, unroll: UnrollEdit, second: 'unroll' | 'reroll'): void {
+		const editor = this.world ? getDocumentEditor(this.world) : undefined;
+		if (second === 'unroll') {
+			this.rerolls.delete(reroll.source);
+			const ids: Record<string, string> = {};
+			for (const [index, iteration] of unroll.iterations.entries()) {
+				for (const [list, { pending }] of Object.entries(iteration)) {
+					const own = reroll.items[index]?.find((member) => member.list === list)?.own;
+					if (pending && own) ids[pending] = own;
+				}
+			}
+			editor?.restamp(ids);
+			return;
+		}
+		this.unrolls.delete(unroll.source);
+		this.forget(new Set(loopSourcesOf(unroll)), editor);
+	}
+
 	private schedule(): void {
 		clearTimeout(this.timer);
 		if (this.failure || this.running) return;
@@ -471,6 +514,10 @@ class EditWriter {
 		const held = new Map([...this.pending].filter(([source]) => waits(source)));
 		const heldTexts = new Map([...this.texts].filter(([source]) => waits(source)));
 		const heldRemoves = new Set([...this.removes].filter(waits));
+		// A list whose copies are still waiting for their names (the write that
+		// spelled it out is still out) waits for them.
+		const heldRerolls = new Map([...this.rerolls].filter(([, reroll]) => reroll.items.some((item) => waits(item[0]?.own))));
+		const rerolls = [...this.rerolls.values()].filter((reroll) => !heldRerolls.has(reroll.source));
 		const edits: SourceEdit[] = [
 			// First: the copies an unroll makes are what the rest is addressed to.
 			...[...this.unrolls.values()].map(({ kind, source, loop, iterations, once }): SourceEdit => ({ kind, source, loop, iterations, ...(once ? { once } : {}) })),
@@ -512,12 +559,16 @@ class EditWriter {
 			// Variables are addressed by name, so nothing above moves them.
 			...[...this.variables.values()]
 				.map(({ file, name, value }): SourceEdit => ({ kind: 'variable', file, name, value })),
+			// Last: a list put back is held against what everything above leaves its copies saying.
+			...rerolls.map(({ kind, source, items }): SourceEdit => ({ kind, source, copies: items.map((item) => item[0]!.own), views: [...VIEW_PROPS] })),
 		];
 		if (!edits.length) return;
 
 		// The names an unroll handed out are out with it.
 		this.sent = [...this.unrolls.values()];
 		this.unrolls = new Map();
+		this.sentRerolls = rerolls;
+		this.rerolls = heldRerolls;
 		this.variables = new Map();
 		this.inflight = new Set([
 			...[...this.inflight, ...this.inserts.keys()].filter((source) => !heldInserts.has(source)),
@@ -602,8 +653,15 @@ class EditWriter {
 		if (declined) {
 			if (stale) toast.error('This edit was not saved', { description: 'The file changed before the edit could be written, and the list it belongs to may have changed with it, so the file was left as it is.' });
 			else toast.error("This can't be edited by hand", { description: "The project's code builds it from a list in a way the editor can't write out clip by clip, so the edit was not saved. Ask the agent to change it." });
-			if (editor) this.reload?.();
 		}
+
+		// A list an undo put back that the file would not have back: the canvas
+		// gave the items to the list already, and the file keeps the copies.
+		const rerolled = new Set(result.rerolled ?? []);
+		const kept = this.sentRerolls.filter((reroll) => !rerolled.has(reroll.source)).length;
+		this.sentRerolls = [];
+		if (kept) toast.error('The list was not put back', { description: 'Its clips changed since they were made editable, in the file or in a way undo does not take back, so the file keeps them one by one. Restore a version to go back to the list.' });
+		if ((declined || kept) && editor) this.reload?.();
 
 		// What piled up under a pending name while its write was out now
 		// belongs to the real one, or to nothing if the file would not have it.
@@ -655,6 +713,10 @@ class EditWriter {
 			// An element the file never had needs no removing from it.
 			if (next) this.removes.add(next);
 		}
+		// A copy that never got a name is not in the file: the write will say so.
+		for (const [source, reroll] of this.rerolls) {
+			this.rerolls.set(source, { ...reroll, items: reroll.items.map((item) => item.map((member) => ({ ...member, own: rename(member.own) ?? member.own }))) });
+		}
 		for (const source of this.inflight) {
 			if (!ids[source] && !restored.has(source)) editor?.discardPending(source);
 		}
@@ -663,6 +725,10 @@ class EditWriter {
 		// drain() writes held-back edits with their newly assigned names next.
 	}
 }
+
+/** Every source an unroll's iterations name: the body's elements, and the copies' pending names. */
+const loopSourcesOf = (unroll: UnrollEdit): string[] =>
+	unroll.iterations.flatMap((iteration) => Object.entries(iteration).flatMap(([source, { pending }]) => (pending ? [source, pending] : [source])));
 
 /** The pending sources an unroll stamped on the iterations it wrote out. */
 const pendingsOf = (unroll: UnrollEdit): string[] => {

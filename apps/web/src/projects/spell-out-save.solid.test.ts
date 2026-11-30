@@ -12,12 +12,14 @@ import { transform } from 'esbuild';
 import { applyEdits } from '@desktop/edit';
 import { WriteLineage } from '@desktop/loop-stamp';
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from '@desktop/source';
+import { SpellLedger } from '@desktop/spell-ledger';
 import { planWrite } from '@desktop/write-plan';
 import { mount } from '@diffusionstudio/reconciler';
-import { Mapped, Source, createRuntimeWorld, getEntityChildren } from '@diffusionstudio/runtime';
+import { Mapped, Selected, Source, createRuntimeWorld, getEntityChildren } from '@diffusionstudio/runtime';
 import { getDocumentEditor } from '@/engine/editor';
-import { captureComposition, recordComposition } from '@/engine/external-edit';
+import { captureComposition, recordComposition, stageDifference } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
+import { makeEditable } from '@/engine/make-editable';
 import { spellOut } from '@/engine/spell-out';
 import { razorAt } from '@/engine/split';
 import { createEditWriter, flushProjectEdits, projectSaveState } from './edits';
@@ -37,7 +39,8 @@ afterAll(() => vi.unstubAllGlobals());
 // Making a `.map` editable, from the canvas to the file and back: compiled the way the app compiles it, mounted on the
 // reactive build of Solid, spelled out through the editor with main's dry run, then written by the edit writer and the
 // desktop's patcher in strict mode with what the canvas's writes made of the file, as the app runs it. Once spelled out,
-// an item is edited and undone like any clip; and a list someone changed meanwhile is never written over.
+// an item is edited and undone like any clip, and one more undo puts the list back; and a list someone changed meanwhile
+// is never written over.
 
 const load = createRequire(import.meta.url);
 const preset = (name: string): unknown => {
@@ -95,8 +98,10 @@ let mounted: Mount | undefined;
 let writer: ReturnType<typeof createEditWriter>;
 let reload: Mock<() => void>;
 let lineage: WriteLineage;
+let spellings: SpellLedger;
 
 const source = (): Promise<string> => readFile(join(dir, 'index.tsx'), 'utf8');
+const editor = () => getDocumentEditor(world);
 const find = (id: string): Entity => world.query(Source).find((entity) => entity.get(Source)?.value === `index.tsx:${id}`)!;
 /** The list's items, in the order it rendered them. */
 const clips = (): Entity[] => getEntityChildren(world, find('row'));
@@ -116,7 +121,7 @@ const host = (meanwhile?: () => Promise<void>): SpellOutHost & { plan: Mock<Spel
   reactive: () => mounted!.reactive(),
   flush: () => flushProjectEdits(dir),
   plan: vi.fn(async (edits: SourceEdit[]) => {
-    const plan = await planWrite({ dir, lineage }, edits, async (texts) => ({ ok: true, code: await compile(texts.get('index.tsx') ?? await source()) }));
+    const plan = await planWrite({ dir, lineage, spellings }, edits, async (texts) => ({ ok: true, code: await compile(texts.get('index.tsx') ?? await source()) }));
     await meanwhile?.();
     return plan;
   }),
@@ -131,7 +136,8 @@ beforeEach(async () => {
   });
   dir = await mkdtemp(join(tmpdir(), 'spell-out-save-'));
   lineage = new WriteLineage();
-  mocks.write.mockReset().mockImplementation((folder: string, edits) => applyEdits({ dir: folder, strict: true, lineage }, edits));
+  spellings = new SpellLedger();
+  mocks.write.mockReset().mockImplementation((folder: string, edits) => applyEdits({ dir: folder, strict: true, lineage, spellings }, edits));
   mocks.toast.mockReset();
   world = createRuntimeWorld('spell-out-save');
 });
@@ -176,6 +182,126 @@ describe('a .map made editable', () => {
     expect((await source()).match(/<video /g)).toHaveLength(4);
     expect(projectSaveState(dir).status).toBe('saved');
     expect(captureComposition(world)).toEqual(recordComposition(await compile(await source())));
+  });
+});
+
+describe('a .map made editable, undone', () => {
+  /** The items as the canvas names them, and whether they are the list's. */
+  const named = () => clips().map((clip) => [clip.get(Source)?.value, clip.has(Mapped)]);
+  const LIST = [['index.tsx:clip', true], ['index.tsx:clip', true], ['index.tsx:clip', true]];
+  const OWN = [['index.tsx:clip', false], ['index.tsx:clip-2', false], ['index.tsx:clip-3', false]];
+
+  it('is one step: undone, the file has the list back byte for byte; redone, it is spelled out again', async () => {
+    await open(project(MAP));
+    const editor = getDocumentEditor(world);
+    const history = getEditHistory(world);
+    await spellOut(world, clips()[1]!, host());
+    editor.editProperty(clips()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(spelled('end={6}'));
+
+    // The trim, then the spell-out.
+    history.undo();
+    history.undo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project(MAP));
+    expect(named()).toEqual(LIST);
+    expect(stageDifference(world, await compile(await source()), new Map())).toBeUndefined();
+    // Its items are the list's again: a hand edit is refused, and nothing is written.
+    const writes = mocks.write.mock.calls.length;
+    editor.editProperty(clips()[1]!, 'end', 5);
+    await flushProjectEdits(dir);
+    expect(mocks.write.mock.calls.length).toBe(writes);
+
+    // And back: the spell-out, then the trim, on the copy it was made to.
+    history.redo();
+    history.redo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(spelled('end={6}'));
+    expect(named()).toEqual(OWN);
+    expect(captureComposition(world)).toEqual(recordComposition(await compile(await source())));
+
+    history.undo();
+    history.undo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project(MAP));
+    expect(projectSaveState(dir).status).toBe('saved');
+    expect(localStorage.getItem(journalKey())).toBeNull();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('is undone over the selection Make editable left on the clip, which the file had to say', async () => {
+    await open(project(MAP));
+    editor().select(clips()[1]!);
+
+    const notice = await makeEditable(world, [clips()[1]!], host());
+
+    expect(notice).toMatchObject({ tone: 'success', title: 'Made 3 clips editable' });
+    await flushProjectEdits(dir);
+    expect(await source()).toContain('<video id="clip-2" src="b.mp4" start={3} end={7} sourceIn={20.004} selected />');
+    expect(clips()[1]!.has(Selected)).toBe(true);
+
+    getEditHistory(world).undo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project(MAP));
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when an undo and its redo, or a redo and its undo, come before the write', async () => {
+    await open(project(MAP));
+    const history = getEditHistory(world);
+    await spellOut(world, clips()[1]!, host());
+    const writes = mocks.write.mock.calls.length;
+
+    history.undo();
+    history.redo();
+    await flushProjectEdits(dir);
+    expect(mocks.write.mock.calls.length).toBe(writes);
+    expect(await source()).toBe(spelled());
+    expect(named()).toEqual(OWN);
+
+    // Back to the list, and then a redo taken back before its write.
+    history.undo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project(MAP));
+    history.redo();
+    editor().editProperty(clips()[2]!, 'end', 11);
+    editor().editProperty(clips()[0]!, 'end', 2);
+    history.undo();
+    history.undo();
+    history.undo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project(MAP));
+    expect(named()).toEqual(LIST);
+    expect(mocks.toast).not.toHaveBeenCalled();
+
+    // Still a step to redo, and the trims after it.
+    history.redo();
+    history.redo();
+    history.redo();
+    await flushProjectEdits(dir);
+    expect(await source()).toBe(project([
+      `<video id="clip" src="a.mp4" start={0} end={2} sourceIn={0} />`,
+      `<video id="clip-2" src="b.mp4" start={3} end={7} sourceIn={20.004} />`,
+      `<video id="clip-3" src="c.mp4" start={7} end={11} sourceIn={1.5} />`,
+    ].join('\n          ')));
+  });
+
+  it('leaves the copies in a file someone else changed since, says so, and puts the file back up', async () => {
+    await open(project(MAP));
+    await spellOut(world, clips()[1]!, host());
+    const changed = spelled().replace('>Hello</text>', '>Hello there</text>');
+    await writeFile(join(dir, 'index.tsx'), changed);
+
+    getEditHistory(world).undo();
+    await flushProjectEdits(dir);
+
+    expect(await source()).toBe(changed);
+    expect(projectSaveState(dir).status).toBe('saved');
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).toHaveBeenCalledWith('The list was not put back', expect.anything());
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 

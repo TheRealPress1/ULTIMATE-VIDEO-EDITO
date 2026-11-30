@@ -24,6 +24,7 @@ import { MAIN_CHANNELS } from "./main-channels";
 import { applyEdits, editLabel, stampProject } from "./edit";
 import { migrateGenerations } from "./legacy-generations";
 import { WriteLineage } from "./loop-stamp";
+import { SpellLedger } from "./spell-ledger";
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from "./source";
 import { planWrite } from "./write-plan";
 import type { CompileResult, FsEntry, FsStat, ProjectInfo, SourceEdit, WritePlan, WriteResult } from "./main-channels";
@@ -1116,6 +1117,9 @@ async function bundleProject(dir: string, entry: string, texts?: ReadonlyMap<str
  */
 const canvasLineage = new WriteLineage();
 
+/** What the canvas's writes spelled out of a `.map`, so an undo can put the list back (see `SpellLedger`). */
+const canvasSpellings = new SpellLedger();
+
 /**
  * Writes values the editor arrived at back into the JSX that produced them.
  * Deliberately not a compile: the canvas already shows these values, so this
@@ -1132,7 +1136,7 @@ export async function writeProject(dir: string, edits: SourceEdit[], operationId
         // Protect the starting point even for writes from a newly attached agent.
         await automaticProjectVersion(dir);
         let files: ProjectFileWrite[] = [];
-        const result = await applyEdits({ ...sourceContext(dir), strict: true, lineage: canvasLineage,
+        const result = await applyEdits({ ...sourceContext(dir), strict: true, lineage: canvasLineage, spellings: canvasSpellings,
           commit: async (plan) => { files = plan; },
         }, edits);
         return { files, result };
@@ -1157,7 +1161,7 @@ export async function planProjectWrite(dir: string, edits: SourceEdit[]): Promis
     return await withProjectLock(dir, async () => {
       const entry = await findEntry(dir);
       if (!entry) return { result: { skipped: edits.map(editLabel), error: noEntryError() } };
-      return planWrite({ ...sourceContext(dir), lineage: canvasLineage }, edits, (texts) => bundleProject(dir, entry, texts));
+      return planWrite({ ...sourceContext(dir), lineage: canvasLineage, spellings: canvasSpellings }, edits, (texts) => bundleProject(dir, entry, texts));
     });
   } catch (error) {
     return { result: { skipped: edits.map(editLabel), error: error instanceof Error ? error.message : String(error) } };

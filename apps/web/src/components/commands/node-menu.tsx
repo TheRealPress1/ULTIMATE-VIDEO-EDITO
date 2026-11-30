@@ -47,6 +47,8 @@ export type NodeMenuLayout = {
 };
 
 const CLIPBOARD = ["shortcut:copy", "shortcut:cut", "shortcut:paste", "shortcut:duplicate", "shortcut:delete"];
+/** Over clips the project's code renders from a list, which refuse everything else: first, so it is the one seen. */
+const LISTED = ["make-editable"];
 const STRUCTURE = [
   "shortcut:group",
   "shortcut:ungroup",
@@ -64,6 +66,7 @@ const ASSET = ["set-folder", "reveal-in-assets", "reveal-in-finder"];
 
 export const CANVAS_MENU: NodeMenuLayout = {
   nodes: [
+    LISTED,
     CLIPBOARD,
     STRUCTURE,
     ["clean-up", "shortcut:bring-to-front", "shortcut:send-to-back", "shortcut:toggle-hidden"],
@@ -80,6 +83,7 @@ export const CANVAS_MENU: NodeMenuLayout = {
  */
 export const TIMELINE_MENU: NodeMenuLayout = {
   nodes: [
+    LISTED,
     CLIPBOARD,
     ["shortcut:split"],
     STRUCTURE,

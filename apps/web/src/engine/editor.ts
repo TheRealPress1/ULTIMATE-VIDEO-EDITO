@@ -174,6 +174,23 @@ export interface UnrollEdit {
 }
 
 /**
+ * A `.map` the person had spelled out (see `unrollList`), put back by an undo:
+ * in the file the copies give way to the list they were written from, and on
+ * the canvas their entities are its items again. `source` and `loop` are the
+ * unroll's: the first item's element, which kept the list's name, and the
+ * stamp the items carried, which they carry again. `items` are each item's
+ * elements, its root first, by the source they share as the list's and the
+ * one each had of its own until now: the roots' are the copies the list takes
+ * the place of in the file.
+ */
+export interface RerollEdit {
+	kind: 'reroll';
+	source: string;
+	loop: string;
+	items: { list: string; own: string }[][];
+}
+
+/**
  * An `@inspect` variable the editor set (see `engine/inspect`). Not an
  * element's edit at all: it is addressed by file and variable name rather
  * than by source stamp, and the writer overwrites the declaration's
@@ -187,7 +204,7 @@ export interface VariableEdit {
 	previous: InspectValue;
 }
 
-export type EntityEdit = PropEdit | TextEdit | InsertEdit | MoveEdit | RemoveEdit | UnrollEdit | VariableEdit;
+export type EntityEdit = PropEdit | TextEdit | InsertEdit | MoveEdit | RemoveEdit | UnrollEdit | RerollEdit | VariableEdit;
 
 /**
  * Sources of elements the editor created that no write has named yet. Shaped
@@ -315,7 +332,7 @@ export class DocumentEditor {
 	private readonly world: World;
 	private readonly sinks = new Set<(edit: EntityEdit, external: boolean) => void>();
 	private readonly renames = new Set<(ids: Record<string, string>) => void>();
-	private readonly refusals = new Set<(reason: Refusal) => void>();
+	private readonly refusals = new Set<(reason: Refusal, entities: Entity[]) => void>();
 	private clipboard: Clipboard = { trees: [] };
 	private external = false;
 	// The loops whose unroll a write declined, by the stamp they carry, for the
@@ -386,10 +403,11 @@ export class DocumentEditor {
 	}
 
 	/**
-	 * Listens for the edits the editor will not make (see `refuses`). Returns an
-	 * unsubscribe.
+	 * Listens for the edits the editor will not make (see `refuses`): why, and
+	 * the entities that are why, so whoever says so can offer a way out for
+	 * them. Returns an unsubscribe.
 	 */
-	public onRefuse(listener: (reason: Refusal) => void): () => void {
+	public onRefuse(listener: (reason: Refusal, entities: Entity[]) => void): () => void {
 		this.refusals.add(listener);
 		return () => {
 			this.refusals.delete(listener);
@@ -461,18 +479,14 @@ export class DocumentEditor {
 	 * editor makes no edit to either and the file keeps what it says.
 	 */
 	public refuses(entities: Entity | Entity[], ignoring?: Refusal): boolean {
-		let reason: Refusal | null = null;
-		for (const entity of Array.isArray(entities) ? entities : [entities]) {
-			const why = this.blocked(entity, ignoring);
-			if (why === 'locked') {
-				reason = why;
-				break;
-			}
-			reason ??= why;
-		}
+		const all = Array.isArray(entities) ? entities : [entities];
+		const reasons = all.map((entity) => this.blocked(entity, ignoring));
+		const reason = reasons.includes('locked') ? 'locked' : reasons.find((why) => why !== null) ?? null;
+		if (!reason) return false;
 
-		if (reason) for (const listener of [...this.refusals]) listener(reason);
-		return reason !== null;
+		const refused = all.filter((_, index) => reasons[index] === reason);
+		for (const listener of [...this.refusals]) listener(reason, refused);
+		return true;
 	}
 
 	private emit(edit: EntityEdit): void {
@@ -798,6 +812,27 @@ export class DocumentEditor {
 				const pending = iteration[member.get(Source)?.value ?? '']?.pending;
 				if (pending) member.set(Source, { value: pending });
 				member.remove(Mapped);
+			}
+		}
+		this.emit(edit);
+	}
+
+	/**
+	 * Puts a list `unrollList` spelled out back, the way an undo of that takes
+	 * it back (see `./history`): `members` are the entities of `edit.items`,
+	 * item by item, and each is given back the source it shares with the other
+	 * items and the list's stamp, so it is one of the list's again and refused a
+	 * hand edit as before; the file is told to have the list back. If it would
+	 * not, the page puts up what the file says (see the edit writer).
+	 */
+	public rerollList(edit: RerollEdit, members: Entity[][]): void {
+		for (const [index, item] of edit.items.entries()) {
+			for (const [at, { list }] of item.entries()) {
+				const entity = members[index]?.[at];
+				if (!entity) continue;
+				entity.set(Source, { value: list });
+				entity.add(Mapped);
+				entity.set(Mapped, { value: edit.loop });
 			}
 		}
 		this.emit(edit);

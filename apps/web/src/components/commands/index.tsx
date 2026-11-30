@@ -12,6 +12,7 @@ import { ExportCurrentFrameCommand } from "./export-current-frame";
 import { ExportVideoCommand } from "./export-video";
 import { GenerateCommand } from "./generate";
 import { LayerToggleCommands } from "./layer-toggles";
+import { MakeEditableCommand } from "./make-editable";
 import { TrackCommands } from "./tracks";
 import { MakeVideoCommand } from "./make-video";
 import { MediaAssetCommands } from "./media-asset";
@@ -28,6 +29,7 @@ import { WindowCommands } from "./window";
 export { CommandBar } from "./command-bar";
 export { CommandPalette } from "./palette";
 export { CANVAS_MENU, CommandContextMenu, NodeContextMenu, TIMELINE_HEADER_MENU, TIMELINE_MENU } from "./node-menu";
+export { useMakeEditableNotices } from "./make-editable";
 export { ReloadWindowCommand } from "./reload-window";
 export { SendFeedbackCommand } from "./send-feedback";
 
@@ -68,6 +70,7 @@ export function CanvasCommands() {
       <ToolCommand tool={ToolType.TEXT} />
       <ShortcutCommands />
       <LayerToggleCommands />
+      <MakeEditableCommand />
       <TrackCommands />
       <ProjectFolderCommands />
       <WindowCommands />

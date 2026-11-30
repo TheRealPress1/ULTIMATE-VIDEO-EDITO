@@ -37,8 +37,10 @@ import type {
   SourceIteration,
   SourceMove,
   SourceRemove,
+  SourceReroll,
   SourceUnroll,
   SourceVariable,
+  Spelling,
   UnrollDecline,
   WriteResult,
 } from "./edit-types";
@@ -650,6 +652,28 @@ function isLiteral(node: Node): boolean {
   return false;
 }
 
+/**
+ * What a run of JSX says, element by element, whatever its layout: each
+ * element's tag, its attributes in any order but for its ids and those named
+ * in `ignoring`, and what it holds. Two runs that say the same render the same.
+ */
+function said(nodes: Node[], ignoring: ReadonlySet<string>): string {
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+  const one = (node: Node): string => {
+    const opening = node.asKind(SyntaxKind.JsxElement)?.getOpeningElement() ?? node.asKind(SyntaxKind.JsxSelfClosingElement);
+    if (!opening) return isBlankText(node) ? "" : JSON.stringify(flat(node.getText()));
+    const attributes = opening.getAttributes().flatMap((attribute) => {
+      const named = attribute.asKind(SyntaxKind.JsxAttribute);
+      if (!named) return [flat(attribute.getText())];
+      const name = named.getNameNode().getText();
+      return name === ID_ATTR || ignoring.has(name) ? [] : [`${name}=${flat(named.getInitializer()?.getText() ?? "")}`];
+    });
+    const children = node.asKind(SyntaxKind.JsxElement)?.getJsxChildren().map(one).filter(Boolean) ?? [];
+    return `<${tagName(opening)} ${attributes.sort().join(" ")}>${children.join("")}</>`;
+  };
+  return nodes.map(one).join("");
+}
+
 // ---------------------------------------------------------------------------
 // Files
 
@@ -678,12 +702,18 @@ interface OpenFile {
   text: string;
 }
 
+/** What a `.map`'s unroll left for putting the list back, before the write knows what it leaves the file as. */
+type Spelled = Omit<Spelling, "digest">;
+
 /** What one file's edits came to. */
 interface FileWrite {
   skipped: string[];
   ids: Record<string, string>;
   unrolled: string[];
   declined: Record<string, UnrollDecline>;
+  rerolled: string[];
+  /** What the `.map`s it spelled out were, by the unroll's source. */
+  spelled: Map<string, Spelled>;
 }
 
 /** How an edit is named in `WriteResult.skipped`: its source, or the variable's `file:name`. */
@@ -694,7 +724,7 @@ export const editLabel = (edit: SourceEdit): string =>
 const addresses = (edit: Exclude<SourceEdit, SourceVariable>): string[] =>
   edit.kind === "insert" || edit.kind === "move"
     ? [edit.source, edit.parent, ...(edit.before === undefined ? [] : [edit.before])]
-    : [edit.source];
+    : edit.kind === "reroll" ? [edit.source, ...edit.copies] : [edit.source];
 
 /** The sources an unroll's iterations name: the body's elements, and the copies the canvas has named for itself. */
 const loopSources = (edit: SourceUnroll): string[] =>
@@ -847,6 +877,8 @@ class SourceWriter {
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
     const declined: Record<string, UnrollDecline> = {};
+    const rerolled: { file: string; source: string }[] = [];
+    const spelled = new Map<string, Map<string, Spelled>>();
 
     // Grouped by file: one parse and one write per file, however many elements
     // of it an edit touched. An insert lives in its parent's file, and a
@@ -898,6 +930,8 @@ class SourceWriter {
       Object.assign(ids, written.ids);
       unrolled.push(...written.unrolled);
       Object.assign(declined, written.declined);
+      rerolled.push(...written.rerolled.map((source) => ({ file, source })));
+      if (written.spelled.size) spelled.set(file, written.spelled);
     }
 
     const result: WriteResult = {
@@ -905,6 +939,7 @@ class SourceWriter {
       ...(Object.keys(ids).length ? { ids } : {}),
       ...(unrolled.length ? { unrolled } : {}),
       ...(Object.keys(declined).length ? { declined } : {}),
+      ...(rerolled.length ? { rerolled: rerolled.map(({ source }) => source) } : {}),
     };
     if (this.context.strict && skipped.length) return { skipped, error: `Could not save all changes: ${skipped.join(', ')}` };
     const plan = [...this.files].flatMap(([path, open]) => {
@@ -916,6 +951,14 @@ class SourceWriter {
     // Noted once the plan is out of this write's hands: one that never lands
     // leaves a text behind that no file holds, which vouches for nothing.
     for (const { path, before, after } of plan) this.context.lineage?.note(absolute(this.context.dir, path), before, after);
+    for (const { file, source } of rerolled) this.context.spellings?.forget(absolute(this.context.dir, file), source);
+    for (const [file, spellings] of spelled) {
+      const after = this.files.get(file)?.sourceFile.getFullText();
+      if (after === undefined) continue;
+      for (const [source, spelling] of spellings) {
+        this.context.spellings?.note(absolute(this.context.dir, file), source, { ...spelling, digest: fileDigest(after) });
+      }
+    }
     return result;
   }
 
@@ -932,6 +975,8 @@ class SourceWriter {
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
     const declined: Record<string, UnrollDecline> = {};
+    const rerolled: string[] = [];
+    const spelled = new Map<string, Spelled>();
     // The ids of everything the removes so far took out of the tree.
     const cut = new Set<string>();
     // What the loops declined so far rendered, by the sources the canvas knows
@@ -968,13 +1013,19 @@ class SourceWriter {
         }
 
         if (edit.kind === "unroll") {
-          const reason = this.unrollLoop(file, sourceFile, edit, ids, nameCopy);
-          if (reason === undefined) {
+          const outcome = this.unrollLoop(file, sourceFile, edit, ids, nameCopy);
+          if (typeof outcome === "object") {
             unrolled.push(edit.source);
+            if (outcome.spelled) spelled.set(edit.source, outcome.spelled);
           } else {
-            declined[edit.source] = reason;
+            declined[edit.source] = outcome;
             for (const source of loopSources(edit)) declinedSources.add(source);
           }
+          continue;
+        }
+
+        if (edit.kind === "reroll") {
+          if (this.rerollList(file, sourceFile, edit, ids)) rerolled.push(edit.source);
           continue;
         }
 
@@ -1038,7 +1089,7 @@ class SourceWriter {
 
     // The tree an edit leaves behind answers for itself before it is printed.
     this.dropUnparsed([file]);
-    return this.files.has(file) ? { skipped, ids, unrolled, declined } : undefined;
+    return this.files.has(file) ? { skipped, ids, unrolled, declined, rerolled, spelled } : undefined;
   }
 
   /**
@@ -1226,6 +1277,8 @@ class SourceWriter {
    * not. A copy goes without an attribute its iteration came out undefined
    * for (an optional field). The first copy keeps the body's ids; the others
    * are named after them (`clip-2`, `clip-3`), and answered for in `ids`.
+   * Of a `.map`, what it took the place of and what it wrote there come back
+   * (`spelled`), for an undo to put the list back by (see `rerollList`).
    *
    * Returns why it would not, and leaves the tree as it was, when the loop is
    * not the one the canvas rendered any more (`stale`): the element is gone or
@@ -1245,7 +1298,7 @@ class SourceWriter {
     edit: SourceUnroll,
     ids: Record<string, string>,
     nameCopy: (id: string, nth: number) => string,
-  ): UnrollDecline | undefined {
+  ): UnrollDecline | { spelled?: Spelled } {
     const locator = locate(edit.source, ids)?.locator;
     const tag = locator === undefined ? undefined : findTag(sourceFile, locator);
     const loop = tag === undefined ? undefined : loopOf(elementOf(tag));
@@ -1345,6 +1398,9 @@ class SourceWriter {
     // What the copies take the place of: the loop element, or the `{…}` the `.map` is written in.
     const replaced = loop.kind === "for" ? loop.node : holderOf(loop.node)!;
     const indent = replaced.getIndentationText();
+    const original = replaced.getText();
+    // Read before the copies replace them: the first copy's first element and the last copy's last are the run they make.
+    const rootIds = roots.map((root) => idOf(tagsIn(root)[0]!)!);
 
     // Each copy: the roots' text at the loop's indentation, with the ids of
     // every copy but the first swapped for its own — by span, so the copies
@@ -1417,7 +1473,62 @@ class SourceWriter {
       }
     }
 
-    return undefined;
+    if (loop.kind !== "map") return {};
+    const first = findTag(sourceFile, rootIds[0]!);
+    const last = findTag(sourceFile, minted.at(-1)!.get(rootIds.at(-1)!) ?? rootIds.at(-1)!);
+    if (!first || !last) throw new Error("the copies are gone");
+    const written = sourceFile.getFullText().slice(elementOf(first).getStart(), elementOf(last).getEnd());
+    return { spelled: { text: original, indent, written } };
+  }
+
+  /**
+   * Puts back a `.map` a write of the canvas's spelled out (see `unrollLoop`):
+   * the copies, from the first one's start to the last one's end, give way to
+   * the `{…}` they took the place of, at the indentation they are at now.
+   *
+   * False, with the tree left as it was, unless the writer has what that write
+   * spelled out (see `SourceSpellings`), the file is the one it left or what
+   * the canvas's writes made of it since (anyone else's change, anywhere in the
+   * file, could be one the list was written from: an agent filling in the
+   * data the copies were made from, or emptying it out), and the copies are
+   * what it wrote: side by side in one element, nothing between them, and
+   * saying the same, element by element, but for their ids (an undo can put a
+   * copy back under a new one) and the attributes `views` names.
+   */
+  private rerollList(file: string, sourceFile: SourceFile, edit: SourceReroll, ids: Record<string, string>): boolean {
+    const path = absolute(this.context.dir, file);
+    const spelling = this.context.spellings?.get(path, edit.source);
+    if (!spelling) return false;
+    const found = this.files.get(file)!.text;
+    const lineage = this.context.lineage;
+    if (!(lineage ? lineage.descends(path, found, spelling.digest) : fileDigest(found) === spelling.digest)) return false;
+
+    const copies: (JsxElement | JsxSelfClosingElement)[] = [];
+    for (const source of edit.copies) {
+      const address = locate(source, ids);
+      const tag = address?.file === file && typeof address.locator === "string" ? findTag(sourceFile, address.locator) : undefined;
+      if (!tag || loopOf(elementOf(tag))) return false;
+      copies.push(elementOf(tag));
+    }
+    const parent = copies[0]?.getParent();
+    const siblings = (parent?.asKind(SyntaxKind.JsxElement) ?? parent?.asKind(SyntaxKind.JsxFragment))?.getJsxChildren().filter((child) => !isBlankText(child));
+    const at = siblings?.indexOf(copies[0]!) ?? -1;
+    if (at === -1 || copies.some((copy, index) => siblings![at + index] !== copy)) return false;
+
+    const views = new Set(edit.views);
+    if (said(copies, views) !== said(this.parsedRun(spelling.written), views)) return false;
+
+    matchIndentation(sourceFile);
+    const indent = copies[0]!.getIndentationText();
+    sourceFile.replaceText([copies[0]!.getStart(), copies.at(-1)!.getEnd()], reindent(spelling.text, spelling.indent, indent));
+    return true;
+  }
+
+  /** The elements a run of JSX text holds, side by side: read in a file of its own, outside the project's. */
+  private parsedRun(text: string): Node[] {
+    const scratch = this.project.createSourceFile("/.reroll/run.tsx", `<>${text}</>;`, { overwrite: true });
+    const fragment = scratch.getFirstDescendantByKind(SyntaxKind.JsxFragment);
+    return fragment?.getJsxChildren().filter((child) => !isBlankText(child)) ?? [];
   }
 }
 

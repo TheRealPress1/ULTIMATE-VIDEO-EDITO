@@ -29,12 +29,38 @@ export interface SourceContext {
    * only the one a stamp names if nothing has written to it since.
    */
   lineage?: SourceLineage;
+  /**
+   * What the canvas's earlier writes spelled out of a `.map`, for a write that
+   * is the canvas's too: it is told what this one spells out, and a reroll is
+   * put back from it (see `SourceReroll`). Without it, nothing is put back.
+   */
+  spellings?: SourceSpellings;
 }
 
 /** See `WriteLineage` in `./loop-stamp`. Paths are absolute. */
 export interface SourceLineage {
   note(path: string, before: string, after: string): void;
   descends(path: string, text: string, digest: string): boolean;
+}
+
+/**
+ * A `.map` a write spelled out, as the writer needs it to put the list back:
+ * what the file said in its place (the `{…}` with the call in it) and at what
+ * indentation, what the unroll wrote there instead (from the first copy's
+ * start to the last one's end), and a digest of the file as the write left it.
+ */
+export interface Spelling {
+  text: string;
+  indent: string;
+  written: string;
+  digest: string;
+}
+
+/** See `SpellLedger` in `./spell-ledger`. Paths are absolute; `source` is the unroll's. */
+export interface SourceSpellings {
+  note(path: string, source: string, spelling: Spelling): void;
+  get(path: string, source: string): Spelling | undefined;
+  forget(path: string, source: string): void;
 }
 
 /**
@@ -142,6 +168,28 @@ export interface SourceUnroll {
 }
 
 /**
+ * Puts back a `.map` a write of the canvas's spelled out (an undo of it): the
+ * copies give way to the `{…}` they were written from, as the file had it. The
+ * writer keeps what it spelled out (see `SourceSpellings`); the canvas names
+ * the list by the unroll's `source` and the copies by what it calls each
+ * item's element now, in order (`copies`), since an undo can have put one back
+ * under a new name.
+ *
+ * Declined, with the file left as it is, unless the copies are still side by
+ * side and still say what the unroll wrote, and nobody but the canvas has
+ * written to the file since: the list would otherwise render something other
+ * than what the canvas shows. `views` are the attributes a copy may have taken
+ * since without saying anything new about what it is (the selection), which
+ * that comparison leaves out.
+ */
+export interface SourceReroll {
+  kind: "reroll";
+  source: string;
+  copies: string[];
+  views: string[];
+}
+
+/**
  * Overwrites the initializer of an `@inspect`-annotated top-level const (see
  * @diffusionstudio/jsx's inspect). Addressed by file and variable name — a
  * const's name is unique in its module, so no id is needed — and only written
@@ -155,7 +203,7 @@ export interface SourceVariable {
   value: InspectValue;
 }
 
-export type SourceEdit = SourceSet | SourceInsert | SourceMove | SourceRemove | SourceUnroll | SourceVariable;
+export type SourceEdit = SourceSet | SourceInsert | SourceMove | SourceRemove | SourceUnroll | SourceReroll | SourceVariable;
 
 /**
  * Why a write would not spell a loop out: the loop is no longer the one the
@@ -206,5 +254,12 @@ export interface WriteResult {
    * Nothing of it is worth asking for again, so it is not `skipped`.
    */
   declined?: Record<string, UnrollDecline>;
+  /**
+   * The lists this write put back, by the `source` of the `SourceReroll` that
+   * asked. One not listed here was declined: the file keeps the copies, and the
+   * canvas, which gave its items back to the list already, is put up again from
+   * the file. Not `skipped`, for the same reason as a declined unroll.
+   */
+  rerolled?: string[];
   error?: string;
 }

@@ -17,36 +17,28 @@
  * would leave it and as it is, and both are held against the stage (see
  * `stageDifference`): only a project that renders what the canvas shows, and
  * goes on rendering it, is written. A list that cannot be spelled out is
- * refused with the reason, and nothing is touched.
+ * refused with the reason, and nothing is touched. Spelled out, it is one
+ * step in the history: undone, the file has the list back (see `SpellOp`).
  */
 
-import { mapDecline, parseSource } from '@diffusionstudio/jsx';
-import { authoredElement } from '@diffusionstudio/reconciler';
-import { getEntityChildren, getEntityTree, getParentEntity, Mapped, Source } from '@diffusionstudio/runtime';
+import { Mapped, Source } from '@diffusionstudio/runtime';
 
-import { getDocumentEditor, iterationRecord, nextPendingSource } from './editor';
+import { getDocumentEditor, nextPendingSource } from './editor';
 import { stageDifference } from './external-edit';
-import { isGenerated } from './generated';
+import { getEditHistory } from './history';
+import { listItems } from './list-items';
 
-import type { MapDecline } from '@diffusionstudio/jsx';
 import type { SourceEdit, WritePlan } from '@desktop/edit-types';
 import type { Entity, World } from 'koota';
 import type { LoopIteration, UnrollEdit } from './editor';
+import type { ListDecline, ListItems } from './list-items';
 
 /**
  * Why a list is not spelled out: what the compile found in its code (see
  * `MapDecline`), or what the canvas or the file says about it now.
  */
 export type SpellOutReason =
-	| MapDecline
-	/** Nothing to spell out: the element is not one of several a list renders. */
-	| 'single'
-	/** Rendered more than once, but by no `.map` the compile found: a component used twice, a list built elsewhere. */
-	| 'unknown'
-	/** The same list is rendered in more than one place (a component with the list in it, used twice). */
-	| 'elsewhere'
-	/** Its items do not all hold the same elements, or something not of the list sits among them. */
-	| 'uneven'
+	| ListDecline
 	/** A write already declined to spell it out since the project was mounted. */
 	| 'declined'
 	/** The project reacts to signals, so the list could render itself again over the copies. */
@@ -93,78 +85,10 @@ type Refused = Extract<SpellOutCheck, { ok: false }>;
 const refusal = (reason: SpellOutReason, detail?: string, announced = false): Refused =>
 	({ ok: false, reason, message: MESSAGES[reason], ...(detail ? { detail } : {}), ...(announced ? { announced } : {}) });
 
-/** What the canvas reads off a list to spell it out. */
-interface Gathered {
-	/** The list's stamp, the same on every element it rendered. */
-	stamp: string;
-	/** The source of the element each item is: what the unroll is addressed to. */
-	source: string;
-	file: string;
-	/** Each item's elements, in order, the first of them its root. */
-	members: Entity[][];
-	/** What each item rendered, element by element (see `LoopIteration`), without the names the copies will get. */
-	iterations: LoopIteration[];
-}
-
-/**
- * What `entity`'s list rendered, touching nothing, or why it cannot be
- * spelled out. The items are the children of one element that carry the
- * list's stamp, side by side (a `{…}` renders its items in one run), each
- * rendering the same elements; every element carrying the stamp is in one of
- * them, or the list is rendered somewhere else too, and the file would write
- * one place's items for all of them.
- */
-function gather(world: World, entity: Entity): Gathered | Refused {
-	if (!entity.isAlive() || !authoredElement(entity)) return refusal('single');
-	const stamp = entity.get(Mapped)?.value;
-	const generated = isGenerated(world, entity);
-	if (stamp === undefined) return refusal(generated ? 'unknown' : 'single');
-	const decline = mapDecline(stamp);
-	if (decline) return refusal(decline);
-	if (!generated) return refusal('single');
-
-	const stamped = (candidate: Entity | null): candidate is Entity => candidate !== null && candidate.get(Mapped)?.value === stamp;
-	let top = entity;
-	while (stamped(getParentEntity(top))) top = getParentEntity(top)!;
-	const container = getParentEntity(top);
-	if (container === null) return refusal('uneven');
-
-	const children = getEntityChildren(world, container);
-	const roots = children.filter(stamped);
-	const first = children.indexOf(roots[0]!);
-	if (children.slice(first, first + roots.length).some((child) => !stamped(child))) return refusal('uneven');
-	const source = roots[0]!.get(Source)?.value;
-	if (!source || roots.some((root) => root.get(Source)?.value !== source)) return refusal('uneven');
-
-	const inside = new Set(roots.flatMap((root) => getEntityTree(world, root)));
-	for (const other of world.query(Mapped)) {
-		if (other.get(Mapped)?.value === stamp && !inside.has(other)) return refusal('elsewhere');
-	}
-
-	const members: Entity[][] = [];
-	const iterations: LoopIteration[] = [];
-	for (const root of roots) {
-		const iteration: LoopIteration = {};
-		const own: Entity[] = [];
-		for (const member of getEntityTree(world, root)) {
-			// Only what the project authored: the runtime's own sub-entities are
-			// derived from that, not written.
-			const authored = authoredElement(member);
-			if (!authored) continue;
-			const memberSource = member.get(Source)?.value;
-			if (!memberSource || !stamped(member) || memberSource in iteration) return refusal('uneven');
-			iteration[memberSource] = iterationRecord(authored);
-			own.push(member);
-		}
-		members.push(own);
-		iterations.push(iteration);
-	}
-	const layout = (iteration: LoopIteration): string => Object.keys(iteration).join('\n');
-	if (iterations.some((iteration) => layout(iteration) !== layout(iterations[0]!))) return refusal('uneven');
-
-	const file = parseSource(source)?.file;
-	if (file === undefined) return refusal('uneven');
-	return { stamp, source, file, members, iterations };
+/** What the canvas reads off `entity`'s list, or why it cannot be spelled out (see `listItems`). */
+function gather(world: World, entity: Entity): ListItems | Refused {
+	const items = listItems(world, entity);
+	return 'decline' in items ? refusal(items.decline) : items;
 }
 
 /**
@@ -190,7 +114,7 @@ export interface SpellOutHost {
 	plan(edits: SourceEdit[]): Promise<WritePlan>;
 }
 
-const sameItems = (a: Gathered, b: Gathered): boolean =>
+const sameItems = (a: ListItems, b: ListItems): boolean =>
 	a.stamp === b.stamp &&
 	a.members.length === b.members.length &&
 	a.members.every((members, index) => members.length === b.members[index]!.length && members.every((member, at) => member === b.members[index]![at])) &&
@@ -266,7 +190,15 @@ export async function spellOut(world: World, entity: Entity, host: SpellOutHost)
 	const difference = stageDifference(world, plan.code, rename);
 	if (difference) return refusal('mismatch', difference);
 
-	getDocumentEditor(world).unrollList(edit, now.members);
+	// A step of its own in the history, which an undo takes back by putting
+	// the list back (see `SpellOp`), even with a hold of the pointer open.
+	const history = getEditHistory(world);
+	const group = history.beginGroup();
+	try {
+		getDocumentEditor(world).unrollList(edit, now.members);
+	} finally {
+		history.endGroup(group);
+	}
 	try {
 		await host.flush();
 	} catch (error) {

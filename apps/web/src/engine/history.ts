@@ -22,17 +22,18 @@
  * be replayed against the one that replaced it.
  */
 
-import { Source, getEntityChildren } from '@diffusionstudio/runtime';
+import { Mapped, Source, getEntityChildren } from '@diffusionstudio/runtime';
 import { authoredElement, renderAuthored } from '@diffusionstudio/reconciler';
 import { createSignal } from 'solid-js';
 
-import { getDocumentEditor } from './editor';
+import { getDocumentEditor, nextPendingSource } from './editor';
+import { listItems } from './list-items';
 import { VIEW_PROPS } from './view-props';
 
 import type { AuthoredTree } from '@diffusionstudio/reconciler';
 import type { InspectValue, PropValue } from '@diffusionstudio/jsx';
 import type { Entity, World } from 'koota';
-import type { CapturedNode, DocumentEditor, EntityEdit } from './editor';
+import type { CapturedNode, DocumentEditor, EntityEdit, LoopIteration } from './editor';
 
 export { VIEW_PROPS };
 
@@ -135,7 +136,22 @@ interface VariableOp {
 	after: InspectValue;
 }
 
-type HistoryOp = PropOp | TextOp | InsertOp | RemoveOp | MoveOp | VariableOp;
+/**
+ * A `.map` spelled out on the person's request (see `./spell-out`). Undone,
+ * the file has the list back and the items are its again; redone, it is
+ * spelled out once more, from what the items render then. `source` and
+ * `loop` are the unroll's; `items` are each item's elements, the root first,
+ * by the source they share as the list's and the one they have of their own,
+ * which is renamed as names come like any source here.
+ */
+interface SpellOp {
+	kind: 'spell';
+	source: string;
+	loop: string;
+	items: { list: string; own: string }[][];
+}
+
+type HistoryOp = PropOp | TextOp | InsertOp | RemoveOp | MoveOp | VariableOp | SpellOp;
 
 /**
  * The identity a sliding op coalesces on: the same prop of the same element,
@@ -332,8 +348,24 @@ export class EditHistory {
 
 		switch (edit.kind) {
 			// An unroll renders exactly what the loop rendered: nothing to
-			// invert. The edits that follow it address the settled copies.
-			case 'unroll':
+			// invert on the canvas. The edits that follow it address the settled
+			// copies. A `<For>` stays written out: it is the edit's way into the
+			// file, not one of its own. A `.map` the person asked to have spelled
+			// out is a step of its own, and comes undone (see `SpellOp`).
+			case 'unroll': {
+				if (!edit.mapped) return;
+				this.ensureOpen().ops.push({
+					kind: 'spell',
+					source: edit.source,
+					loop: edit.loop,
+					items: edit.iterations.map((iteration) =>
+						Object.entries(iteration).map(([list, { pending }]) => ({ list, own: pending ?? list }))),
+				});
+				return;
+			}
+
+			// Only ever the history's own: an undo of the above.
+			case 'reroll':
 				return;
 
 			case 'prop': {
@@ -561,6 +593,10 @@ export class EditHistory {
 				this.editor.editVariable(op.file, op.name, op.before);
 				return;
 			}
+			case 'spell': {
+				this.reroll(op);
+				return;
+			}
 		}
 	}
 
@@ -597,7 +633,53 @@ export class EditHistory {
 				this.editor.editVariable(op.file, op.name, op.after);
 				return;
 			}
+			case 'spell': {
+				this.respell(op);
+				return;
+			}
 		}
+	}
+
+	/**
+	 * Gives a spelled-out list's items back to the list (see `SpellOp`), and the
+	 * file the list. Every item's element has to be there to be given back: an
+	 * undo that cannot find one of them leaves the copies as they are, rather
+	 * than a list on the canvas that the file does not have.
+	 */
+	private reroll(op: SpellOp): void {
+		const members = op.items.map((item) => item.map(({ own }) => this.resolve(own)));
+		if (members.some((item) => item.some((entity) => !entity || entity.has(Mapped)))) return;
+		this.editor.rerollList(
+			{ kind: 'reroll', source: op.source, loop: op.loop, items: op.items.map((item) => item.map((member) => ({ ...member }))) },
+			members as Entity[][],
+		);
+	}
+
+	/**
+	 * Spells a list out again that an undo put back (see `SpellOp`): the same
+	 * items, element for element, or nothing. Every item but the first is known
+	 * by a pending name until the write names it, here as on the canvas, so
+	 * what the later steps say of an item follows it to its name.
+	 */
+	private respell(op: SpellOp): void {
+		const item = [...this.world.query(Mapped)].find((entity) => entity.get(Mapped)!.value === op.loop && entity.get(Source)?.value === op.source);
+		const items = item ? listItems(this.world, item) : undefined;
+		if (!items || 'decline' in items || items.source !== op.source || items.members.length !== op.items.length) return;
+		const same = items.members.every((members, index) =>
+			members.length === op.items[index]!.length && members.every((member, at) => member.get(Source)?.value === op.items[index]![at]!.list));
+		if (!same) return;
+
+		const renames: Record<string, string> = {};
+		const iterations = items.iterations.map((iteration, index): LoopIteration => Object.fromEntries(
+			Object.entries(iteration).map(([list, record], at) => {
+				if (index === 0) return [list, { ...record }];
+				const pending = nextPendingSource();
+				renames[op.items[index]![at]!.own] = pending;
+				return [list, { ...record, pending }];
+			}),
+		));
+		this.rename(renames);
+		this.editor.unrollList({ kind: 'unroll', source: op.source, loop: op.loop, iterations, mapped: true }, items.members);
 	}
 
 	/**
@@ -674,6 +756,15 @@ export class EditHistory {
 						op.parent = next(op.parent);
 						if (op.before !== undefined) op.before = next(op.before);
 						renameNode(op.node, next);
+						break;
+					case 'spell':
+						op.source = next(op.source);
+						for (const item of op.items) {
+							for (const member of item) {
+								member.list = next(member.list);
+								member.own = next(member.own);
+							}
+						}
 						break;
 				}
 			}
