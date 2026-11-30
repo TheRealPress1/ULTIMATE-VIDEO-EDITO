@@ -75,9 +75,11 @@ const MESSAGES: Record<SpellOutReason, string> = {
  * Whether a list can be, or was, spelled out: where and how many items, or
  * why not, as a sentence for the person (`message`) and what was found
  * (`detail`). `announced` says the edit writer has told the person already.
+ * `unsaved` says the list was spelled out on the canvas and in the history
+ * but the write failed, which the edit writer has said and keeps to retry.
  */
 export type SpellOutCheck =
-	| { ok: true; file: string; count: number }
+	| { ok: true; file: string; count: number; unsaved?: true }
 	| { ok: false; reason: SpellOutReason; message: string; detail?: string; announced?: boolean };
 
 type Refused = Extract<SpellOutCheck, { ok: false }>;
@@ -130,7 +132,8 @@ const sameItems = (a: ListItems, b: ListItems): boolean =>
  * Resolves with how many items were written out, and where, or with why not.
  * A write that declines after the dry run (someone changed the file in
  * between) is told to the person by the edit writer, which also mounts the
- * file again; that refusal says it was `announced`.
+ * file again; that refusal says it was `announced`. A write that fails then
+ * leaves the items spelled out, `unsaved` until saving is retried.
  */
 export async function spellOut(world: World, entity: Entity, host: SpellOutHost): Promise<SpellOutCheck> {
 	const early = canSpellOut(world, entity);
@@ -199,10 +202,12 @@ export async function spellOut(world: World, entity: Entity, host: SpellOutHost)
 	} finally {
 		history.endGroup(group);
 	}
+	// A write that failed from here on keeps the spell-out to retry, and the
+	// items stay the copies they now are, on the canvas and in the history.
 	try {
 		await host.flush();
-	} catch (error) {
-		return refusal('failed', error instanceof Error ? error.message : String(error));
+	} catch {
+		return { ok: true, file: now.file, count: now.members.length, unsaved: true };
 	}
 	// A write that declined after all has given the items back to the list (see `unsettle`).
 	if (now.members[0]![0]!.has(Mapped)) return refusal('stale', undefined, true);

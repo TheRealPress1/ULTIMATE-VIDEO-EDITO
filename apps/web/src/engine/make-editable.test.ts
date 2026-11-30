@@ -166,6 +166,54 @@ describe('Make clips editable', () => {
     expect(await makeEditable(world, [clips()[0]!], main)).toBeUndefined();
     expect(await makeEditable(world, [find('a')], host())).toBeUndefined();
   });
+
+  it('says the clips are editable, and that the file gets them once saving works again, when the write fails', async () => {
+    editor().select(clips()[1]!);
+    const main = host({
+      flush: vi.fn(async () => {
+        if (edits.some((edit) => edit.kind === 'unroll')) throw new Error('The disk is full.');
+      }),
+    });
+
+    const notice = await makeEditable(world, [clips()[1]!], main);
+
+    expect(notice).toEqual({ tone: 'success', title: 'Made 3 clips editable', description: 'index.tsx gets each clip as an element of its own once saving works again. Undo puts the list back.' });
+    expect(clips().some((clip) => clip.has(Mapped))).toBe(false);
+    expect(clips().map((clip) => clip.has(Selected))).toEqual([false, true, false]);
+    expect(history().canUndo()).toBe(true);
+  });
+});
+
+describe('Make clips editable over two lists', () => {
+  // The second list's items are built by a component, which the compile says it cannot spell out.
+  const captions = () => el('Sequence', 'row2', {}, SHOTS.map((shot) => el('Video', 'caption', { ...shot, __map: 'index.tsx:9!component' })));
+  const both = (stage: Spec): Spec => {
+    const scene = stage.children![0]!;
+    return { ...stage, children: [{ ...scene, children: [...scene.children!, captions()] }] };
+  };
+  const main = () => host({
+    plan: async (sent) => {
+      const unroll = sent[0] as Extract<SourceEdit, { kind: 'unroll' }>;
+      return { result: { skipped: [], ids: namesFor(unroll), unrolled: [unroll.source] }, code: bundle(both(spelled())), current: bundle(both(listed())) };
+    },
+  });
+
+  it.each(['last', 'first'] as const)('makes the one it can editable and says why not the other, which comes %s', async (order) => {
+    reopen(both(listed()));
+    const caption = getEntityChildren(world, find('row2'))[0]!;
+    const entities = order === 'last' ? [clips()[1]!, caption] : [caption, clips()[1]!];
+
+    const notice = await makeEditable(world, entities, main());
+
+    expect(notice).toMatchObject({ tone: 'error', title: 'Made 3 clips editable, not the rest', action: { kind: 'ask-agent', label: 'Ask the agent' } });
+    expect(notice!.description).toBe("index.tsx now has each of them as an element of its own. The rest were left as they are: Part of each item is built by a component, or holds HTML, which the editor can't write out item by item.");
+    expect((notice!.action as { prompt: string }).prompt).toContain('the clips with id "caption" in index.tsx');
+    expect(sources()).toEqual(['index.tsx:clip', 'index.tsx:clip-2', 'index.tsx:clip-3']);
+    // The clip that became editable is selected; the one that did not is not.
+    expect(clips().map((clip) => clip.has(Selected))).toEqual([false, true, false]);
+    expect(caption.has(Selected)).toBe(false);
+    expect(history().canUndo()).toBe(true);
+  });
 });
 
 describe('a list made editable, in the history', () => {

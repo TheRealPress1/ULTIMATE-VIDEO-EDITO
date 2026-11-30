@@ -230,6 +230,17 @@ describe('spelling a list out', () => {
     expect(sources()).toEqual(['index.tsx:clip', 'index.tsx:clip', 'index.tsx:clip']);
   });
 
+  it('stays spelled out when the write fails, unsaved until saving is retried', async () => {
+    const main = host(undefined, { flush: vi.fn(async () => {
+      if (edits.length) throw new Error('The disk is full.');
+    }) });
+
+    expect(await spellOut(world, clips()[1]!, main)).toEqual({ ok: true, file: 'index.tsx', count: 3, unsaved: true });
+    expect(edits.map((edit) => edit.kind)).toEqual(['unroll']);
+    expect(clips().some((clip) => clip.has(Mapped))).toBe(false);
+    expect(getEditHistory(world).canUndo()).toBe(true);
+  });
+
   it('is taken back by `unsettle` when the write declines after all: the items go back to the list', async () => {
     await spellOut(world, clips()[1]!, host());
     const unroll = edits[0] as UnrollEdit;

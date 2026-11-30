@@ -78,6 +78,8 @@ export function withPrompt(draft: string, prompt: string): string {
 	return draft.trim() ? `${draft.replace(/\s+$/, '')}\n\n${prompt}` : prompt;
 }
 
+const askAgent = (source: string | undefined, why: string): NoticeAction => ({ kind: 'ask-agent', label: 'Ask the agent', prompt: askAgentPrompt(source, why) });
+
 const REFUSED = "This can't be edited by hand";
 
 /**
@@ -132,29 +134,29 @@ function listsAmong(world: World, entities: Entity[]): Entity[] {
  * Spells out the lists `entities` belong to, one after the other, each a step
  * the person can undo (see `spellOut`), and selects `entities` once each is
  * an element of its own: the clips the person was after, written to the file
- * as selected like any clip clicked on. Stops at the first list that cannot
- * be spelled out, with why and the request for the agent; says nothing when
- * the edit writer has said so already.
+ * as selected like any clip clicked on. A list that cannot be spelled out does
+ * not hold back the others: what was made editable is said, and why the rest
+ * was not, with the request for the agent. Says nothing when the edit writer
+ * has said so already, since it puts up the file again.
  */
 export async function makeEditable(world: World, entities: Entity[], host: SpellOutHost): Promise<Notice | undefined> {
 	const files: string[] = [];
 	let count = 0;
+	let unsaved = false;
+	let left: { source: string | undefined; message: string } | undefined;
 	for (const entity of listsAmong(world, entities)) {
 		const source = entity.get(Source)?.value;
 		const result = await spellOut(world, entity, host);
 		if (!result.ok) {
 			if (result.announced) return undefined;
-			return {
-				tone: 'error',
-				title: 'The clips were left as they are',
-				description: result.message,
-				action: { kind: 'ask-agent', label: 'Ask the agent', prompt: askAgentPrompt(source, result.message) },
-			};
+			left ??= { source, message: result.message };
+			continue;
 		}
 		count += result.count;
+		if (result.unsaved) unsaved = true;
 		if (!files.includes(result.file)) files.push(result.file);
 	}
-	if (!count) return undefined;
+	if (!count) return left && { tone: 'error', title: 'The clips were left as they are', description: left.message, action: askAgent(left.source, left.message) };
 
 	const editor = getDocumentEditor(world);
 	const targets = entities.filter((entity) => entity.isAlive() && !isGenerated(world, entity));
@@ -164,9 +166,16 @@ export async function makeEditable(world: World, entities: Entity[], host: Spell
 	editor.select(targets);
 	for (const entity of selected) editor.reportEdit(entity, 'selected', true);
 
+	const made = count === 1 ? 'Made 1 clip editable' : `Made ${count} clips editable`;
+	// The writer has said why the write failed; it writes the copies once saving is retried.
+	const written = (each: string) => unsaved
+		? `${files.join(', ')} gets ${each} as an element of its own once saving works again.`
+		: `${files.join(', ')} now has ${each} as an element of its own.`;
+	if (!left) return { tone: 'success', title: made, description: `${written('each clip')} Undo puts the list back.` };
 	return {
-		tone: 'success',
-		title: count === 1 ? 'Made 1 clip editable' : `Made ${count} clips editable`,
-		description: `${files.join(', ')} now has each clip as an element of its own. Undo puts the list back.`,
+		tone: 'error',
+		title: `${made}, not the rest`,
+		description: `${written('each of them')} The rest were left as they are: ${left.message}`,
+		action: askAgent(left.source, left.message),
 	};
 }
