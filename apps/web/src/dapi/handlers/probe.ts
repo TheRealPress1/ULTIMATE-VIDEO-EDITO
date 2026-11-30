@@ -4,16 +4,13 @@
 
 import { ALL_FORMATS, BlobSource, Input } from "mediabunny";
 import { getAssetFile } from "@diffusionstudio/runtime";
-import { assetName, fractionText, scanVideoTrack, startTimecode } from "@diffusionstudio/assets";
+import { assetName, fractionText, isHdrTransfer, scanVideoTrack, startTimecode } from "@diffusionstudio/assets";
 import { resolveAsset } from "../lib/assets";
 
 import type { InputVideoTrack } from "mediabunny";
 import type { ToolHandler } from "../handler";
 
 const PROBE_SAMPLE_PACKETS = 200;
-
-/** The transfers of high dynamic range: PQ (HDR10, Dolby Vision) and HLG (phones, broadcast). */
-const HDR_TRANSFERS: ReadonlySet<string> = new Set(["pq", "hlg"]);
 
 /**
  * The colour a video track's container records, and whether it is HDR;
@@ -28,7 +25,7 @@ async function colorOf(track: InputVideoTrack) {
     ...(color?.transfer && { colorTransfer: color.transfer }),
     ...(color?.matrix && { colorMatrix: color.matrix }),
     ...(typeof color?.fullRange === "boolean" && { fullRange: color.fullRange }),
-    hdr: HDR_TRANSFERS.has(color?.transfer ?? ""),
+    hdr: isHdrTransfer(color?.transfer),
   };
 }
 

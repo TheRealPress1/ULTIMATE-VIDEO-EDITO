@@ -16,6 +16,7 @@ import {
 } from '../config';
 import { dragClip, dragTrim } from '../drag';
 import { isLocked } from '../../locked';
+import { HDR_BADGE, hdrTooltip, knownAssetHdr } from '../../hdr';
 import { getTimelineTool } from '../tool';
 import { razorAt } from '../../split';
 import { getClipAsset, getClipFallbackName, getClipStyle } from '../style';
@@ -63,6 +64,8 @@ export function renderClip(
 	const generating = getGeneratingLabel(world, entity);
 	const style = getClipStyle(entity, asset, !!error?.length);
 	const locked = isLocked(entity);
+	const hdr = error || generating ? null : knownAssetHdr(asset);
+	let hdrBadge: BadgeRect | null = null;
 
 	// With the Razor a press cuts the clip where it falls, instead of selecting it or taking hold of it.
 	const razor = getTimelineTool(world) === 'razor';
@@ -99,10 +102,22 @@ export function renderClip(
 
 		const [viewportLeft] = getViewport(world, scene, surface.layout.width);
 		const x = Math.max(left, viewportLeft);
-		const maxWidth = left + width - x - 2 * CLIP_LABEL_X;
+		let maxWidth = left + width - x - 2 * CLIP_LABEL_X;
+		// Tall enough for the label to sit at the top of the clip; below that
+		// there is only the middle.
+		const labelY = row.height >= CLIP_BREAKPOINTS.xs ? CLIP_LABEL_Y : row.height / 2;
+		let labelX = CLIP_LABEL_X;
 
 		ctx.save();
 		ctx.translate(x, 0);
+
+		// HDR footage says so ahead of its name, while the clip has room for both.
+		if (hdr && maxWidth >= HDR_BADGE_ROOM) {
+			const badge = renderHdrBadge(ctx, CLIP_LABEL_X, labelY, style);
+			hdrBadge = { ...badge, x: x + badge.x };
+			labelX += badge.width + HDR_BADGE_GAP;
+			maxWidth -= badge.width + HDR_BADGE_GAP;
+		}
 
 		ctx.fillStyle = style.foreground;
 		ctx.fontStretch = 'ultra-condensed';
@@ -112,9 +127,7 @@ export function renderClip(
 
 		const fitted = truncateText(ctx, label, maxWidth, CLIP_FONT);
 		if (fitted) {
-			// Tall enough for the label to sit at the top of the clip; below that
-			// there is only the middle.
-			ctx.fillText(fitted, CLIP_LABEL_X, row.height >= CLIP_BREAKPOINTS.xs ? CLIP_LABEL_Y : row.height / 2);
+			ctx.fillText(fitted, labelX, labelY);
 		}
 
 		ctx.restore();
@@ -141,6 +154,12 @@ export function renderClip(
 	// A locked clip has no edge to take hold of.
 	if (!razor && !locked) handleTrim(world, surface, entity, left, width, row, resolution);
 
+	// After every other region of the clip, so they keep their places, and passing the
+	// pointer through to them: the badge only adds its tooltip to the clip under it.
+	if (hdr && hdrBadge && pointer.region(hdrBadge.x, hdrBadge.y, hdrBadge.width, hdrBadge.height, 'hdr', true).hovering) {
+		surface.title = hdrTooltip(hdr);
+	}
+
 	// Over everything, so the cut can be seen before it is made.
 	if (cut !== null) {
 		ctx.save();
@@ -156,6 +175,39 @@ export function renderClip(
 		ctx.stroke();
 		ctx.restore();
 	}
+}
+
+type BadgeRect = { x: number; y: number; width: number; height: number };
+
+const HDR_BADGE_FONT = '600 8.5px Inter';
+const HDR_BADGE_HEIGHT = 12;
+const HDR_BADGE_PADDING = 3;
+const HDR_BADGE_GAP = 4;
+/** The label room a clip needs before it shows the badge: the badge and a few letters of its name. */
+const HDR_BADGE_ROOM = 48;
+
+/**
+ * The HDR badge, a pill with the word in it, its left edge at `x` and its
+ * middle at `y`, in the label's space. Returns where it was drawn.
+ */
+function renderHdrBadge(ctx: CanvasRenderingContext2D, x: number, y: number, style: ClipStyle): BadgeRect {
+	ctx.save();
+	ctx.font = HDR_BADGE_FONT;
+	const width = Math.ceil(ctx.measureText(HDR_BADGE).width) + 2 * HDR_BADGE_PADDING;
+	const top = Math.round(y - HDR_BADGE_HEIGHT / 2);
+
+	ctx.beginPath();
+	ctx.roundRect(x, top, width, HDR_BADGE_HEIGHT, 3);
+	ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+	ctx.fill();
+
+	ctx.fillStyle = style.foreground;
+	ctx.textAlign = 'left';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(HDR_BADGE, x + HDR_BADGE_PADDING, top + HDR_BADGE_HEIGHT / 2);
+	ctx.restore();
+
+	return { x, y: top, width, height: HDR_BADGE_HEIGHT };
 }
 
 /** The distance, in pixels, between the lines of the hatching that marks a locked clip. */

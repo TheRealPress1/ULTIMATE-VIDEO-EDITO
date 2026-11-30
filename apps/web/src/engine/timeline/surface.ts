@@ -43,6 +43,8 @@ export type TimelineSurfaceState = {
 	layout: DOMRect;
 	/** Set by whichever render function claims the pointer, each frame. */
 	cursor: CursorType;
+	/** The tooltip of what the pointer is over, set the same way; null for none. */
+	title: string | null;
 	/** Collapsed to the ruler alone: the rows are not drawn. */
 	minimized: boolean;
 	marquee: Marquee | null;
@@ -60,6 +62,7 @@ export function createTimelineSurface(): TimelineSurfaceState {
 		pointer: null,
 		layout: new DOMRect(),
 		cursor: 'default',
+		title: null,
 		minimized: false,
 		marquee: null,
 		snapX: null,

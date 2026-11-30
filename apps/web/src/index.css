@@ -466,6 +466,12 @@
 .cutroom-monitor-time { display: flex; align-items: baseline; gap: 12px; color: var(--muted-foreground); }
 .cutroom-timecode { color: var(--primary); font-size: 15px; font-weight: 550; letter-spacing: .01em; }
 .cutroom-monitor-fit { font-size: 11.5px; }
+/* The dropped-frame light: green while a playback keeps up, amber with a count while it does not, grey before and after. */
+.cutroom-frame-meter { display: inline-flex; align-self: center; align-items: center; gap: 4px; font-size: 11px; cursor: default; }
+.cutroom-frame-meter-light { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 22%, transparent); }
+.cutroom-frame-meter[data-tone="ok"] .cutroom-frame-meter-light { background: var(--meter-green); }
+.cutroom-frame-meter[data-tone="warn"] { color: var(--meter-yellow); }
+.cutroom-frame-meter[data-tone="warn"] .cutroom-frame-meter-light { background: var(--meter-yellow); }
 .cutroom-monitor-total { justify-self: end; color: var(--foreground); opacity: .85; font-size: 13px; }
 .cutroom-transport { display: flex; justify-content: center; align-items: center; gap: 2px; }
 .cutroom-transport button { display: grid; width: 30px; height: 28px; place-items: center; border-radius: 6px; color: var(--muted-foreground); }

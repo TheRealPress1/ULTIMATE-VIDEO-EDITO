@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { createSignal, onMount, onCleanup, For, Show, createMemo } from "solid-js";
+import { createSignal, onMount, onCleanup, For, Show, createMemo, createResource } from "solid-js";
 import { assetFolder, assetName } from "@diffusionstudio/assets";
 import { replaceAssetSource, saveAssetAs } from "@/engine/asset-actions";
 import {
@@ -22,6 +22,7 @@ import { AssetThumbnail } from "../ui/asset-thumbnail";
 import { MiddleEllipsis } from "../ui/middle-ellipsis";
 import { formatAssetDuration } from "@/utils";
 import { useLibrary } from "@/engine/library";
+import { assetHdr, HDR_BADGE, hdrTooltip } from "@/engine/hdr";
 
 import type { Asset } from "@diffusionstudio/assets";
 
@@ -55,6 +56,8 @@ export function LazyAssetItem(props: LazyAssetItemProps) {
   const [isRenaming, setIsRenaming] = createSignal(false);
   const assetDuration = createMemo(() => formatAssetDuration(props.asset));
   const name = () => assetName(props.asset);
+  // Read only once the item is in view: old footage may have its file read for it.
+  const [hdr] = createResource(() => (isVisible() ? props.asset : null), (asset) => assetHdr(asset));
 
   let ref: HTMLDivElement | undefined;
 
@@ -127,6 +130,13 @@ export function LazyAssetItem(props: LazyAssetItemProps) {
                 <span class="text-xxs text-primary-foreground">
                   {duration()}
                 </span>
+              </div>
+            )}
+          </Show>
+          <Show when={hdr()}>
+            {(transfer) => (
+              <div class="absolute right-1 top-1 z-20 flex h-4 items-center justify-center rounded bg-overlay px-1" title={hdrTooltip(transfer())}>
+                <span class="text-xxs font-medium text-primary-foreground">{HDR_BADGE}</span>
               </div>
             )}
           </Show>

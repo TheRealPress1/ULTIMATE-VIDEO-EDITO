@@ -99,6 +99,49 @@ const DECODER_STALL_MS = 3_000;
 const MIN_CACHE_COUNT = 30;
 const MAX_CACHE_COUNT = 81;
 
+/**
+ * How long a paused playhead has to rest on a frame before its clip decodes that frame again at
+ * full resolution. Arrow keys and drags come quicker than that and stay on the tiles, and a
+ * scrub's own settle has started on the exact tile by then.
+ */
+const STILL_SETTLE_MS = 150;
+
+/** Full-resolution decodes that may fail in a row before a clip is left on its tiles. */
+const STILL_ATTEMPTS = 2;
+
+/** Decode times kept for the meter when nothing comes to read them (a test, a world with no editor). */
+const MAX_DECODE_SAMPLES = 120;
+
+/** What the preview's video paints showed while playing, since `takePreviewPaints` last looked. */
+export type PreviewPaints = {
+	/** Paints of the frame the playhead asked for. */
+	exact: number;
+	/** Paints of another: a neighbour within the tolerance, the picture held from before, or none yet. */
+	late: number;
+	/** Milliseconds from a chunk going into a preview decoder to its frame coming out, in order. */
+	decodeMs: number[];
+};
+
+let previewPaints: PreviewPaints = { exact: 0, late: 0, decodeMs: [] };
+
+/**
+ * Hands over what the preview's video paints showed while playing since the last call, and starts
+ * counting again. The editor reads it once a frame for its dropped-frame meter. Paused paints are
+ * not counted (a paused clip holds out for its exact frame), and an export decodes every frame
+ * exactly, through no buffer.
+ */
+export function takePreviewPaints(): PreviewPaints {
+	const taken = previewPaints;
+	previewPaints = { exact: 0, late: 0, decodeMs: [] };
+	return taken;
+}
+
+function recordDecodeTime(ms: number) {
+	const samples = previewPaints.decodeMs;
+	if (samples.length >= MAX_DECODE_SAMPLES) samples.shift();
+	samples.push(ms);
+}
+
 export class VideoBuffer {
 	public errored = false;
 	public asset: VideoAsset;
@@ -152,6 +195,34 @@ export class VideoBuffer {
 	 * Decoder failures since the preview last got a frame it was waiting for.
 	 */
 	private decoderFailures = 0;
+
+	/** The source frame last drawn into the display canvas, -1 before the first. */
+	private shownFrame = -1;
+
+	/**
+	 * Whether the playhead is paused on this clip (see `setStill`). The frame on screen is then
+	 * the one being looked at: it is shown exactly, and at the source's full resolution.
+	 */
+	private still = false;
+
+	/**
+	 * The paused frame at the source's full resolution, decoded from the original by the reader an
+	 * export uses, so a paused frame is the frame an export draws. Kept apart from the tiles, which
+	 * go on serving playback.
+	 */
+	public readonly stillCanvas = new OffscreenCanvas(0, 0);
+	private readonly stillCtx = this.stillCanvas.getContext('2d')!;
+	/** The source frame `stillCanvas` holds, -1 for none. */
+	private stillFrame = -1;
+	/** Whether the picture last shown was `stillCanvas`, which is then what is held until another lands. */
+	private showingStill = false;
+	private stillReader: VideoExporter | null = null;
+	private stillTimer: ReturnType<typeof setTimeout> | null = null;
+	private stillGeneration = 0;
+	private stillLock: Promise<void> = Promise.resolve();
+	/** Stills that failed in a row; at `STILL_ATTEMPTS` the clip keeps to the tiles for the rest of the buffer's life. */
+	private stillFailures = 0;
+	private stillFailed = false;
 
 	public constructor(asset: VideoAsset, public readonly playbackSource: VideoAsset = asset) {
 		this.asset = asset;
@@ -234,6 +305,7 @@ export class VideoBuffer {
 		this.touch();
 		// This seek is the retry a failed decoder was waiting for.
 		this.cancelRecovery();
+		if (this.still) this.scheduleStill();
 
 		// A run of large jumps is a drag, not a playback step. Walking each GOP to the
 		// exact frame costs more than the gap between pointer events, so every walk gets
@@ -414,7 +486,7 @@ export class VideoBuffer {
 	private isBlockedFrame(frame: number) {
 		if (this.cache.has(frame)) return true;
 
-		for (const micros of this.queue.inFlight) {
+		for (const micros of this.queue.inFlight.keys()) {
 			if (this.secondsToFrames(micros / 1e6) === frame) {
 				return true;
 			}
@@ -499,10 +571,112 @@ export class VideoBuffer {
 		}
 	}
 
-	public toBitmap() {
-		if (this.isDirty && this.displayFrame >= 0) {
+	/**
+	 * Tells the buffer whether the playhead is paused on its clip, once a frame. Paused, the
+	 * preview holds out for the exact frame instead of showing a neighbour, and once the playhead
+	 * rests the frame is decoded again at the source's full resolution. Playing, it goes back to
+	 * the tiles, and the full-resolution picture and its decoder are let go.
+	 */
+	public setStill(still: boolean) {
+		if (still === this.still) return;
+		this.still = still;
+		this.isDirty = true;
 
-			const nearest = this.cache.findNearest(this.displayFrame, DISPLAY_TOLERANCE_FRAMES);
+		if (still) {
+			this.scheduleStill();
+		} else {
+			this.releaseStill();
+			this.stillFrame = -1;
+			this.showingStill = false;
+			this.stillCanvas.width = 0;
+			this.stillCanvas.height = 0;
+		}
+	}
+
+	private scheduleStill() {
+		if (this.stillTimer !== null) {
+			clearTimeout(this.stillTimer);
+		}
+
+		this.stillTimer = setTimeout(() => {
+			this.stillTimer = null;
+			this.decodeStill();
+		}, STILL_SETTLE_MS);
+	}
+
+	/**
+	 * Decodes the frame the playhead rests on at full resolution, from the original rather than a
+	 * playback copy, walking to it the way an export does. One request at a time: a newer one
+	 * waits its turn and an older one that lands after it is dropped.
+	 */
+	private decodeStill() {
+		const target = this.currentFrame;
+		if (!this.still || this.mode !== 'alive' || this.stillFailed || target < 0 || target === this.stillFrame) return;
+
+		const generation = ++this.stillGeneration;
+		this.stillLock = this.stillLock
+			.then(async () => {
+				if (generation !== this.stillGeneration) return;
+				const reader = this.stillReader ??= new VideoExporter(this.asset, 1);
+				// A clip held on its end can ask for one frame past the source's last.
+				await reader.seekTo(Math.min(target, this.lastFrameIndex), this.asset.frameRate);
+				const picture = reader.toBitmap();
+				if (generation !== this.stillGeneration || !picture) return;
+
+				if (this.stillCanvas.width !== picture.width || this.stillCanvas.height !== picture.height) {
+					this.stillCanvas.width = picture.width;
+					this.stillCanvas.height = picture.height;
+				}
+				// The reader draws its next frame over this canvas; the preview keeps a copy of its own.
+				this.stillCtx.drawImage(picture, 0, 0);
+				this.stillFrame = target;
+				this.stillFailures = 0;
+			})
+			.catch((error) => {
+				if (generation !== this.stillGeneration || this.mode === 'discarded') return;
+				// A reader that failed may be stuck where it did: the next still starts another.
+				this.releaseStill();
+				if (++this.stillFailures < STILL_ATTEMPTS) return;
+				// The tiles go on showing the clip; only the sharper picture is given up.
+				this.stillFailed = true;
+				const reason = error instanceof Error ? error.message : String(error);
+				console.warn(`Could not decode the paused frame of ${this.asset.path} at full resolution (${reason}), showing the preview's from now on`);
+			});
+	}
+
+	/** Stops any still on its way and lets its decoder go. The picture itself is the caller's to keep or free. */
+	private releaseStill() {
+		this.stillGeneration++;
+		if (this.stillTimer !== null) {
+			clearTimeout(this.stillTimer);
+			this.stillTimer = null;
+		}
+		this.stillReader?.dispose();
+		this.stillReader = null;
+	}
+
+	public toBitmap() {
+		const bitmap = this.paint();
+		// Counted while playing only: paused, a clip waits for its exact frame on purpose.
+		if (!this.still) {
+			const exact = bitmap !== null && this.shownFrame === this.currentFrame;
+			if (exact) previewPaints.exact++;
+			else previewPaints.late++;
+		}
+		return bitmap;
+	}
+
+	private paint(): OffscreenCanvas | null {
+		const hasStill = this.still && this.stillCanvas.width > 0 && this.stillCanvas.height > 0;
+		if (hasStill && this.stillFrame === this.currentFrame) {
+			this.showingStill = true;
+			return this.stillCanvas;
+		}
+
+		if (this.isDirty && this.displayFrame >= 0) {
+			// Paused, a neighbour would pass for the frame being looked at, so only that one will do.
+			const tolerance = this.still ? 0 : DISPLAY_TOLERANCE_FRAMES;
+			const nearest = this.cache.findNearest(this.displayFrame, tolerance);
 			const tile = nearest === undefined ? undefined : this.cache.findTile(nearest);
 			const ctx = this.ctx;
 
@@ -525,7 +699,14 @@ export class VideoBuffer {
 					tile.height,
 				);
 				this.isDirty = false;
+				this.shownFrame = nearest!;
+				this.showingStill = false;
 			}
+		}
+
+		// Until the next frame lands, the full-resolution picture is what stays up if it was.
+		if (hasStill && this.showingStill) {
+			return this.stillCanvas;
 		}
 
 		if (this.canvas.width === 0 || this.canvas.height === 0) {
@@ -584,6 +765,8 @@ export class VideoBuffer {
 		this.queue.dispose();
 		this.iterator?.return();
 		this.iterator = null;
+		// The full-resolution picture stays up, like the display canvas; its decoder does not.
+		this.releaseStill();
 	}
 
 	public dispose() {
@@ -609,9 +792,13 @@ export class VideoBuffer {
 		this.iterator?.return();
 		this.iterator = null;
 
+		this.releaseStill();
+
 		// Release the display canvas backing store.
 		this.canvas.width = 0;
 		this.canvas.height = 0;
+		this.stillCanvas.width = 0;
+		this.stillCanvas.height = 0;
 	}
 }
 
@@ -621,7 +808,8 @@ class VideoDecoderQueue {
 	private resolver: ReturnType<typeof Promise.withResolvers> | null = null;
 	private callback: (frame: VideoFrame) => void;
 	public lastSubmitted: EncodedPacket | null = null;
-	public readonly inFlight = new Set<number>();
+	/** The chunks the decoder has not handed back yet, by timestamp in microseconds, each with when it went in. */
+	public readonly inFlight = new Map<number, number>();
 
 	public constructor(callback: (frame: VideoFrame) => void, private readonly onError?: (error?: unknown) => void) {
 		this.callback = callback;
@@ -647,9 +835,11 @@ class VideoDecoderQueue {
 
 	private handleOutput(frame: VideoFrame) {
 		this.resolver?.resolve(null);
+		const submittedAt = this.inFlight.get(frame.timestamp);
+		if (submittedAt !== undefined) recordDecodeTime(performance.now() - submittedAt);
 		this.inFlight.delete(frame.timestamp);
 
-		for (const micros of this.inFlight) {
+		for (const micros of this.inFlight.keys()) {
 			if (micros < frame.timestamp) {
 				this.inFlight.delete(micros);
 			}
@@ -729,7 +919,7 @@ class VideoDecoderQueue {
 			return;
 		}
 		this.lastSubmitted = packet;
-		this.inFlight.add(packet.microsecondTimestamp);
+		this.inFlight.set(packet.microsecondTimestamp, performance.now());
 
 		const waiting = this.resolver?.promise;
 		if (!waiting) return;
@@ -775,7 +965,11 @@ export class VideoExporter {
 	private firstTimestamp: number = 0;
 	private disposed = false;
 
-	public constructor(asset: VideoAsset) {
+	/**
+	 * `poolSize` is how many canvases the reader draws into in turn: an export's two, or one for a
+	 * paused preview, which copies each frame out as it lands.
+	 */
+	public constructor(asset: VideoAsset, private readonly poolSize = 2) {
 		this.asset = asset;
 		this.initialized = this.initialize();
 		// A seek awaits the rejection; a decoder may be disposed before its first seek.
@@ -795,7 +989,7 @@ export class VideoExporter {
 			const firstTimestamp = await track.getFirstTimestamp();
 			if (this.disposed) return;
 			this.firstTimestamp = Math.max(0, firstTimestamp ?? 0);
-			this.canvasSink = new CanvasSink(track, { poolSize: 2 });
+			this.canvasSink = new CanvasSink(track, { poolSize: this.poolSize });
 		} catch (e) {
 			console.error('Error initializing video exporter', e);
 			this.errored = true;

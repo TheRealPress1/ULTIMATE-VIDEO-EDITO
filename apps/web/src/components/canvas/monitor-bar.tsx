@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { createMemo } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { useTrait, useWorld } from "@diffusionstudio/koota-solid";
 import { Computed, DEFAULT_FRAME_RATE, FrameRate, Playback, setPlayhead, stopPlayback, togglePlayback } from "@diffusionstudio/runtime";
 import { useActiveScene, useDerived } from "@/engine/hooks";
 import { seekBy } from "@/engine/input/shortcuts";
+import { DroppedFrames } from "@/engine/traits";
 import { formatFrames } from "@/components/timeline/time-format";
 import { Icon } from "@/components/ui/icon";
 
@@ -14,6 +15,7 @@ import { Icon } from "@/components/ui/icon";
  * The transport under the program monitor: the playhead's timecode and the
  * scene's length, a scrub bar, and the buttons for what Space and the arrow
  * keys already do. It moves the same playhead the timeline's ruler does.
+ * Beside Fit, the dropped-frame light (see `playback-meter.ts`).
  */
 export function MonitorBar() {
   const world = useWorld();
@@ -22,6 +24,7 @@ export function MonitorBar() {
   const playback = useTrait(scene, Playback);
   const now = useDerived(() => scene()?.get(Computed)?.localTime ?? 0);
   const duration = useDerived(() => scene()?.get(Computed)?.duration ?? 0);
+  const meter = useTrait(world, DroppedFrames);
 
   const rate = () => frameRate() ?? DEFAULT_FRAME_RATE;
   const last = () => Math.max(0, duration() - 1);
@@ -73,6 +76,10 @@ export function MonitorBar() {
         <div class="cutroom-monitor-time">
           <span class="cutroom-timecode">{formatFrames(now(), rate(), "timecode")}</span>
           <span class="cutroom-monitor-fit">Fit</span>
+          <span class="cutroom-frame-meter" data-tone={meter()?.tone ?? "quiet"} title={meter()?.tooltip} aria-label={meter()?.tooltip}>
+            <span class="cutroom-frame-meter-light" />
+            <Show when={meter()?.count}>{(count) => <span>{count()}</span>}</Show>
+          </span>
         </div>
         <div class="cutroom-transport">
           <button type="button" aria-label="Go to start" title="Go to start" onClick={() => seek(0)}>

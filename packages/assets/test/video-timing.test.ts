@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_FORMATS, BlobSource, BufferTarget, EncodedPacket, EncodedVideoPacketSource, Input, Mp4OutputFormat, Output, WebMOutputFormat } from 'mediabunny';
-import { probeMedia } from '../src/probe';
+import { isHdrTransfer, probeMedia, readVideoColor } from '../src/probe';
 import { readTimecodeTrack, timecodeLabel, timecodeTag } from '../src/start-timecode';
 import { frameTiming } from '../src/video-timing';
 
@@ -95,6 +95,16 @@ describe('a probed video', () => {
 		expect(await probeMedia(hlg, 'video/mp4')).toMatchObject({ colorPrimaries: 'bt2020', colorTransfer: 'hlg' });
 		const plain = await probeMedia(await video('mp4', repeat(30, 1 / 30), { frameRate: 30 }), 'video/mp4');
 		expect(plain).not.toHaveProperty('startTimecode');
+	});
+
+	it('has its colour read again on its own, for a record that predates it', async () => {
+		const pq = await video('mp4', repeat(30, 1 / 30), { frameRate: 30, colorSpace: { primaries: 'bt2020', transfer: 'pq', matrix: 'bt2020-ncl', fullRange: false } });
+		expect(await readVideoColor(pq)).toEqual({ colorPrimaries: 'bt2020', colorTransfer: 'pq' });
+		expect(await readVideoColor(await video('mp4', repeat(30, 1 / 30), { frameRate: 30 }))).toBeNull();
+	});
+
+	it('is HDR by a PQ or HLG transfer alone', () => {
+		expect(['hlg', 'pq', 'bt709', 'iec61966-2-1', undefined, null].map(isHdrTransfer)).toEqual([true, true, false, false, false, false]);
 	});
 });
 

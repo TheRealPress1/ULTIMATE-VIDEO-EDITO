@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+
+import { IDLE_PLAYBACK_METER, IDLE_PLAYBACK_METER_READING, describePlaybackMeter, shouldPublishReading, stepPlaybackMeter } from './playback-meter';
+
+import type { PlaybackMeter, PlaybackMeterTick } from './playback-meter';
+
+const tick = (frame: number, overrides: Partial<PlaybackMeterTick> = {}): PlaybackMeterTick => ({
+	playing: true, speed: 1, frame, fps: 30, deltaMs: 1000 / 60, late: false, decodeMs: [], ...overrides,
+});
+
+/** The meter after a run of ticks from rest. */
+const run = (ticks: PlaybackMeterTick[], meter: PlaybackMeter = IDLE_PLAYBACK_METER) => ticks.reduce(stepPlaybackMeter, meter);
+
+/** A 60 Hz display playing a 30 fps scene from `from`: two ticks a frame. */
+const smooth = (from: number, frames: number, overrides: Partial<PlaybackMeterTick> = {}) =>
+	Array.from({ length: frames * 2 }, (_, index) => tick(from + Math.floor((index + 1) / 2), overrides));
+
+describe('the dropped-frame meter', () => {
+	it('counts nothing on a playback that keeps up', () => {
+		const meter = run([tick(0), ...smooth(0, 90)]);
+		expect(meter).toMatchObject({ state: 'playing', frames: 90, late: 0, skipped: 0 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'ok', count: 0 });
+	});
+
+	it('counts the frames a late tick jumped as skipped', () => {
+		// A 100 ms stall at 30 fps: the playhead moves on three frames at once, two of which never went up.
+		const meter = run([tick(0), tick(1), tick(4, { deltaMs: 100 }), tick(5)]);
+		expect(meter).toMatchObject({ frames: 5, skipped: 2, late: 0 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'warn', count: 2 });
+	});
+
+	it('counts a frame whose first picture was not its own as late, once', () => {
+		// Frame 2 goes up late, then its own picture lands while it is still on screen; frame 3 is on time.
+		const meter = run([tick(0), tick(1), tick(2, { late: true }), tick(2), tick(3)]);
+		expect(meter).toMatchObject({ frames: 3, late: 1, skipped: 0 });
+	});
+
+	it('takes a seek or a loop during a playback for a jump, not for skipped frames', () => {
+		const meter = run([tick(0), tick(1), tick(240), tick(241), tick(0), tick(1)]);
+		expect(meter).toMatchObject({ frames: 3, skipped: 0, late: 0 });
+	});
+
+	it('does not count while shuttling, which skips frames on purpose', () => {
+		const meter = run([tick(0), tick(8, { speed: 8, deltaMs: 33 }), tick(16, { speed: 8, deltaMs: 33, late: true }), tick(17)]);
+		expect(meter).toMatchObject({ frames: 1, skipped: 0, late: 0 });
+	});
+
+	it('keeps the last playback quietly while paused, and starts again on the next', () => {
+		const played = run([tick(0), tick(1), tick(4, { deltaMs: 100 })]);
+		const paused = run([tick(4, { playing: false }), tick(4, { playing: false })], played);
+		expect(paused).toMatchObject({ state: 'paused', frames: 4, skipped: 2 });
+		expect(describePlaybackMeter(paused)).toMatchObject({ tone: 'quiet', count: 2 });
+		expect(describePlaybackMeter(paused).tooltip).toContain('Last playback: 4 frames, 2 skipped');
+
+		const again = run([tick(4), tick(5)], paused);
+		expect(again).toMatchObject({ state: 'playing', frames: 1, skipped: 0, late: 0 });
+	});
+
+	it('is quiet before the first playback', () => {
+		expect(run([tick(0, { playing: false })])).toBe(IDLE_PLAYBACK_METER);
+		expect(IDLE_PLAYBACK_METER_READING).toMatchObject({ tone: 'quiet', count: 0 });
+		expect(IDLE_PLAYBACK_METER_READING.tooltip).toContain('late or skipped while playing');
+	});
+
+	it('names the decode times of the playback in its tooltip', () => {
+		const times = Array.from({ length: 100 }, (_, index) => index + 1);
+		const meter = run([tick(0), tick(1, { decodeMs: times.slice(0, 50) }), tick(2, { late: true, decodeMs: times.slice(50) })]);
+		expect(describePlaybackMeter(meter).tooltip).toBe('This playback: 2 frames, 1 shown late\nDecoding: 50 ms median, 95 ms at the 95th percentile');
+	});
+
+	it('keeps only the latest decode times of a long playback', () => {
+		const slow = Array.from({ length: 300 }, () => 80);
+		const fast = Array.from({ length: 300 }, () => 4);
+		const meter = run([tick(0), tick(1, { decodeMs: slow }), tick(2, { decodeMs: fast })]);
+		expect(meter.decodeMs).toHaveLength(300);
+		expect(describePlaybackMeter(meter).tooltip).toContain('4 ms median, 4 ms at the 95th percentile');
+	});
+});
+
+describe('putting the light up', () => {
+	const ok = { tone: 'ok' as const, count: 0, tooltip: 'This playback: 10 frames, none late or skipped' };
+
+	it('changes the light at once', () => {
+		expect(shouldPublishReading(ok, { ...ok, tone: 'warn', count: 1 }, 0)).toBe(true);
+		expect(shouldPublishReading(ok, { ...ok, tone: 'quiet' }, 0)).toBe(true);
+	});
+
+	it('refreshes the tooltip twice a second at most, and not at all when nothing changed', () => {
+		const later = { ...ok, tooltip: 'This playback: 11 frames, none late or skipped' };
+		expect(shouldPublishReading(ok, later, 16)).toBe(false);
+		expect(shouldPublishReading(ok, later, 500)).toBe(true);
+		expect(shouldPublishReading(ok, ok, 5000)).toBe(false);
+	});
+});

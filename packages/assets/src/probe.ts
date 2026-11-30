@@ -203,6 +203,37 @@ async function videoDescription(file: Blob, input: Input, track: InputVideoTrack
 	};
 }
 
+/** The transfers of high dynamic range: PQ (HDR10, Dolby Vision) and HLG (phones, broadcast). */
+const HDR_TRANSFERS: ReadonlySet<string> = new Set(['pq', 'hlg']);
+
+/**
+ * Whether a recorded transfer is high dynamic range. The transfer alone
+ * decides: a wide gamut at an SDR transfer (Display P3 from a phone or a Mac
+ * screen recording, BT.2020 at BT.709) is SDR, shown and exported as it is.
+ */
+export function isHdrTransfer(transfer: string | null | undefined): boolean {
+	return HDR_TRANSFERS.has(transfer ?? '');
+}
+
+/**
+ * The colour primaries and transfer a video file's container records, for an
+ * asset probed before the library recorded them. Null when the file has no
+ * video track or says nothing about its colour.
+ */
+export async function readVideoColor(file: Blob): Promise<Pick<VideoAsset, 'colorPrimaries' | 'colorTransfer'> | null> {
+	const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+	try {
+		const color = await (await input.getPrimaryVideoTrack())?.getColorSpace();
+		if (!color?.primaries && !color?.transfer) return null;
+		return {
+			...(color.primaries ? { colorPrimaries: color.primaries } : {}),
+			...(color.transfer ? { colorTransfer: color.transfer } : {}),
+		};
+	} finally {
+		input.dispose();
+	}
+}
+
 /** The timecode a file starts at: its timecode track's, else a `TIMECODE` tag's; null when it has neither. */
 export async function startTimecode(file: Blob, input: Input): Promise<string | null> {
 	const format = await input.getFormat();

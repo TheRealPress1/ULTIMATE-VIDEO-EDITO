@@ -47,6 +47,7 @@ export function timelineSystem(world: World): void {
 		// Claimed during the pass by whatever the pointer is over; nothing
 		// claiming it means it is over nothing in particular.
 		surface.cursor = 'default';
+		surface.title = null;
 
 		// Before anything is drawn, and whether or not the rows are: a gesture
 		// that ended has to be closed before the clips it moved are laid out
@@ -76,6 +77,7 @@ export function timelineSystem(world: World): void {
 		if (!surface.minimized) renderSnapLine(world, scene, surface);
 
 		cursor.set(canvas, surface.cursor);
+		setTitle(canvas, surface.title);
 	} catch (error) {
 		console.error(error);
 	} finally {
@@ -107,9 +109,16 @@ function clearTimeline(
 	surface.snapX = null;
 	surface.cursor = 'default';
 	cursor.set(canvas, surface.cursor);
+	surface.title = null;
+	setTitle(canvas, null);
 
 	// A hold still down when its scene went has nothing left to be a hold on, and no frame will see it lifted.
 	endHistoryGesture(world, surface);
 
 	pointer.reset();
+}
+
+/** The canvas's tooltip, the browser's own: written only when it changes, since a pass runs every frame. */
+function setTitle(canvas: HTMLCanvasElement, title: string | null): void {
+	if (canvas.title !== (title ?? '')) canvas.title = title ?? '';
 }
