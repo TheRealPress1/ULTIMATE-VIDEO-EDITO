@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogPortal, DialogTitle } from "@/components/ui/dialog";
 import { revealPath } from "@/lib/shell";
 import { formatDuration } from "@/utils/formatters";
+import { formatFrameRate } from "./export-templates";
 import type { CompletedExport, ExportConfig } from "@/context/render";
 
 type ExportSetupProps = {
@@ -56,7 +57,7 @@ export function ExportSetup(props: ExportSetupProps) {
                   }}</For>
                 </select>
               </label>
-              <div class="flex justify-between"><span class="text-muted-foreground">Frame rate</span><span>{props.config.video?.fps ?? props.fps} fps</span></div>
+              <div class="flex justify-between"><span class="text-muted-foreground">Frame rate</span><span>{formatFrameRate(props.config.video?.fps ?? props.fps)} fps</span></div>
               <Show when={size().width > props.width || size().height > props.height}>
                 <p class="text-xs text-muted-foreground">This enlarges your {props.width} × {props.height} scene. Choose Original to keep its current size.</p>
               </Show>

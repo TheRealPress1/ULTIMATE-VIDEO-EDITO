@@ -43,6 +43,7 @@ import {
   FRAME_RATE_OPTIONS,
   AUDIO_CODEC_OPTIONS,
   SAMPLE_RATE_OPTIONS,
+  formatFrameRate,
 } from "./export-templates";
 
 import type { Entity } from "koota";
@@ -469,11 +470,11 @@ function ExportInspector(props: ExportInspectorProps) {
                 options={[...FRAME_RATE_OPTIONS]}
                 onChange={(value) => value && write({ video: { fps: value } })}
                 itemComponent={(itemProps) => (
-                  <SelectItem item={itemProps.item}>{itemProps.item.rawValue} FPS</SelectItem>
+                  <SelectItem item={itemProps.item}>{formatFrameRate(itemProps.item.rawValue)} FPS</SelectItem>
                 )}
               >
                 <SelectTrigger>
-                  <SelectValue>{config().video?.fps ?? 30} FPS</SelectValue>
+                  <SelectValue>{formatFrameRate(config().video?.fps ?? 30)} FPS</SelectValue>
                 </SelectTrigger>
                 <SelectPortal>
                   <SelectContent />

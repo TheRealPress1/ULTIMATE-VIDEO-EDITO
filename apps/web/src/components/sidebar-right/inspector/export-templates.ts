@@ -22,9 +22,20 @@ export type ExportTemplateGroup = {
 export const RESOLUTION_OPTIONS: number[] = [720, 1080, 1440, 2160];
 export const VIDEO_CODEC_OPTIONS: VideoCodec[] = ["avc", "hevc", "vp9", "av1", "vp8"];
 export const VIDEO_FORMAT_OPTIONS: ContainerFormat[] = ["mp4", "webm", "ogg", "mov"];
-export const FRAME_RATE_OPTIONS: number[] = [24, 25, 29.97, 30, 48, 50, 59.94, 60];
+/**
+ * The NTSC rates are the exact 24000/1001, 30000/1001 and 60000/1001, not the
+ * decimals they are called by: 29.97 drifts 3.6 ms an hour away from
+ * 30000/1001, the rate cameras actually record. The file stores the double
+ * the fraction comes to (29.97002997002997), which reads back as the same value.
+ */
+export const FRAME_RATE_OPTIONS: number[] = [24000 / 1001, 24, 25, 30000 / 1001, 30, 48, 50, 60000 / 1001, 60];
 export const AUDIO_CODEC_OPTIONS: AudioCodec[] = ["aac", "opus"];
 export const SAMPLE_RATE_OPTIONS: number[] = [44100, 48000, 96000];
+
+/** A rate the way editors name it: `23.976`, `29.97`, `24`. */
+export function formatFrameRate(fps: number): string {
+  return String(Number(fps.toFixed(3)));
+}
 
 export const MIME_TYPES: Record<ContainerFormat, string> = {
   mp4: "video/mp4",
