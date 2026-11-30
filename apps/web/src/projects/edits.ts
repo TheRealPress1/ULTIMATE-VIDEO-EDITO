@@ -417,9 +417,11 @@ class EditWriter {
 	 * A list put back and spelled out again (an undo and its redo, or a redo
 	 * and its undo) before the second reached the file, which the two leave as
 	 * it was: neither is written. Spelled out again, the items take back the
-	 * names the file has for their copies. Put back, what was addressed to the
-	 * copies meanwhile goes, and so does what was addressed to the first item's
-	 * element, which is the list's in the file: written, it would go to every item.
+	 * names the file has for their copies, the first item's too: the spell-out
+	 * calls it by the list's, but an undo can have put its copy back under a
+	 * name of its own. Put back, what was addressed to the copies meanwhile
+	 * goes, and so does what was addressed to the first item's element, which
+	 * is the list's in the file: written, it would go to every item.
 	 */
 	private cancel(reroll: RerollEdit, unroll: UnrollEdit, second: 'unroll' | 'reroll'): void {
 		const editor = this.world ? getDocumentEditor(this.world) : undefined;
@@ -429,7 +431,9 @@ class EditWriter {
 			for (const [index, iteration] of unroll.iterations.entries()) {
 				for (const [list, { pending }] of Object.entries(iteration)) {
 					const own = reroll.items[index]?.find((member) => member.list === list)?.own;
-					if (pending && own) ids[pending] = own;
+					if (!own) continue;
+					if (pending) ids[pending] = own;
+					else if (own !== list) ids[list] = own;
 				}
 			}
 			editor?.restamp(ids);

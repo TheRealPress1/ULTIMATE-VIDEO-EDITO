@@ -248,6 +248,68 @@ describe('a .map made editable, undone', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
+  it.each([[0, 'written'], [0, 'not yet written'], [1, 'written']] as const)(
+    'is undone after copy %i was deleted and brought back under a new id (%s)',
+    async (at, written) => {
+      await open(project(MAP));
+      const history = getEditHistory(world);
+      await spellOut(world, clips()[at]!, host());
+      editor().remove(clips()[at]!);
+      await flushProjectEdits(dir);
+      expect(clips()).toHaveLength(2);
+
+      history.undo();
+      if (written === 'written') {
+        await flushProjectEdits(dir);
+        // Back under a name of its own, which the list's id is not.
+        expect(clips()[at]!.get(Source)?.value).not.toMatch(/^index\.tsx:clip(-\d)?$/);
+      }
+      history.undo();
+      await flushProjectEdits(dir);
+
+      expect(await source()).toBe(project(MAP));
+      expect(named()).toEqual(LIST);
+
+      // Redone, the spell-out names the first copy after the list again, and the delete finds it by that name.
+      history.redo();
+      history.redo();
+      await flushProjectEdits(dir);
+      expect(clips()).toHaveLength(2);
+      expect(captureComposition(world)).toEqual(recordComposition(await compile(await source())));
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the first copy under the name the file has for it when an undo and its redo meet before the write', async () => {
+    await open(project(MAP));
+    const history = getEditHistory(world);
+    await spellOut(world, clips()[0]!, host());
+    editor().remove(clips()[0]!);
+    await flushProjectEdits(dir);
+    history.undo();
+    await flushProjectEdits(dir);
+    const back = clips()[0]!.get(Source)!.value;
+    const writes = mocks.write.mock.calls.length;
+
+    history.undo();
+    history.redo();
+    await flushProjectEdits(dir);
+    expect(mocks.write.mock.calls.length).toBe(writes);
+    expect(clips()[0]!.get(Source)?.value).toBe(back);
+
+    // What is said of that copy now reaches it in the file, and so does the delete redone.
+    editor().editProperty(clips()[0]!, 'end', 2);
+    await flushProjectEdits(dir);
+    expect(await source()).toContain('src="a.mp4" start={0} end={2}');
+    history.undo();
+    history.redo();
+    await flushProjectEdits(dir);
+    expect(captureComposition(world)).toEqual(recordComposition(await compile(await source())));
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it('writes nothing when an undo and its redo, or a redo and its undo, come before the write', async () => {
     await open(project(MAP));
     const history = getEditHistory(world);

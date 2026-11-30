@@ -659,7 +659,9 @@ export class EditHistory {
 	 * Spells a list out again that an undo put back (see `SpellOp`): the same
 	 * items, element for element, or nothing. Every item but the first is known
 	 * by a pending name until the write names it, here as on the canvas, so
-	 * what the later steps say of an item follows it to its name.
+	 * what the later steps say of an item follows it to its name. The first is
+	 * the list's names again, even when an undo had brought its copy back under
+	 * a name of its own.
 	 */
 	private respell(op: SpellOp): void {
 		const item = [...this.world.query(Mapped)].find((entity) => entity.get(Mapped)!.value === op.loop && entity.get(Source)?.value === op.source);
@@ -672,9 +674,13 @@ export class EditHistory {
 		const renames: Record<string, string> = {};
 		const iterations = items.iterations.map((iteration, index): LoopIteration => Object.fromEntries(
 			Object.entries(iteration).map(([list, record], at) => {
-				if (index === 0) return [list, { ...record }];
+				const { own } = op.items[index]![at]!;
+				if (index === 0) {
+					if (own !== list) renames[own] = list;
+					return [list, { ...record }];
+				}
 				const pending = nextPendingSource();
-				renames[op.items[index]![at]!.own] = pending;
+				renames[own] = pending;
 				return [list, { ...record, pending }];
 			}),
 		));
@@ -757,13 +763,13 @@ export class EditHistory {
 						if (op.before !== undefined) op.before = next(op.before);
 						renameNode(op.node, next);
 						break;
+					// The list's names are the ones written in its body, which no
+					// write renames; main keeps the spelling by them. Only each
+					// item's element moves, even the first, which starts out under
+					// the list's name and keeps it only until it is put back anew.
 					case 'spell':
-						op.source = next(op.source);
 						for (const item of op.items) {
-							for (const member of item) {
-								member.list = next(member.list);
-								member.own = next(member.own);
-							}
+							for (const member of item) member.own = next(member.own);
 						}
 						break;
 				}
