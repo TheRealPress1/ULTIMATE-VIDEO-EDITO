@@ -42,9 +42,9 @@ export type PlaybackMeter = {
 	decodeMs: number[];
 	/** The frame the playhead was on at the previous tick, -1 for none. */
 	lastFrame: number;
-	/** Wall time since the playback started, or last jumped, in milliseconds. */
+	/** Wall time since the playback started, or last jumped once caught up, in milliseconds. */
 	elapsedMs: number;
-	/** Whether the playback is still starting up: no frame of it has gone up on time yet, and its lateness is not counted. */
+	/** Whether the playback is still starting up: no frame of it has gone up on time yet, and until `STARTUP_MS` its lateness is not counted. */
 	startingUp: boolean;
 };
 
@@ -74,7 +74,7 @@ const STARTUP_MS = 1000;
  * The meter after `tick`. A playback starts the count again; a tick that
  * moves the playhead on by more frames than the time since the last one
  * explains (a seek, a loop back to the start) is a jump, not a skip, and
- * starts the decoders up again just as Play does.
+ * once the decoders have caught up it starts them up again just as Play does.
  */
 export function stepPlaybackMeter(meter: PlaybackMeter, tick: PlaybackMeterTick): PlaybackMeter {
 	if (!tick.playing) {
@@ -91,16 +91,19 @@ export function stepPlaybackMeter(meter: PlaybackMeter, tick: PlaybackMeterTick)
 
 	const gap = tick.frame - meter.lastFrame;
 	const explained = Math.ceil((Math.max(0, tick.deltaMs) / 1000) * tick.fps) + 1;
-	if (gap < 0 || gap > explained) return { ...next, elapsedMs: 0, startingUp: true };
+	// Decoders that never caught up gain no new wait from a jump, or a loop
+	// shorter than the wait would keep a struggling playback green for good.
+	if (gap < 0 || gap > explained) return meter.startingUp ? next : { ...next, elapsedMs: 0, startingUp: true };
 	if (gap === 0) return next;
 
-	const startingUp = meter.startingUp && tick.late && next.elapsedMs < STARTUP_MS;
+	const startingUp = meter.startingUp && tick.late;
+	const waived = startingUp && next.elapsedMs < STARTUP_MS;
 	return {
 		...next,
 		startingUp,
 		frames: meter.frames + gap,
 		skipped: meter.skipped + gap - 1,
-		late: meter.late + (tick.late && !startingUp ? 1 : 0),
+		late: meter.late + (tick.late && !waived ? 1 : 0),
 	};
 }
 

@@ -95,6 +95,17 @@ describe('the dropped-frame meter', () => {
 		expect(meter).toMatchObject({ frames: 90, late: 0, skipped: 0 });
 	});
 
+	it('warns about a playback that never catches up, looping a work area shorter than the wait', () => {
+		// Half a second, 0 to 14, played six times over with every frame late:
+		// all but the 28 or so that went up in the first second count.
+		const loop = () => [tick(0, { late: true }), ...playing(0, 14, () => true)];
+		const meter = run([tick(0), ...playing(0, 14, () => true), ...Array.from({ length: 5 }, loop).flat()]);
+		expect(meter.frames).toBe(84);
+		expect(meter.late).toBeGreaterThanOrEqual(55);
+		expect(meter.late).toBeLessThanOrEqual(56);
+		expect(describePlaybackMeter(meter).tone).toBe('warn');
+	});
+
 	it('is quiet before the first playback', () => {
 		expect(run([tick(0, { playing: false })])).toBe(IDLE_PLAYBACK_METER);
 		expect(IDLE_PLAYBACK_METER_READING).toMatchObject({ tone: 'quiet', count: 0 });
