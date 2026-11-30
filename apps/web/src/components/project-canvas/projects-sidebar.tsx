@@ -53,7 +53,9 @@ import {
 } from "@/projects";
 
 import {
+  FOLLOW_UP_MS,
   groupProjects,
+  isFollowUpPress,
   isSidebarShortcut,
   projectLabel,
   readCollapsed,
@@ -78,11 +80,46 @@ const [renameOnArrival, setRenameOnArrival] = createSignal<string | null>(null);
 /** A project just made elsewhere (Home's start screen) opens with its name ready to type in the sidebar. */
 export const renameWhenOpened = (dir: string) => setRenameOnArrival(dir);
 
-export const projectsSidebarOpen = sidebarOpen;
-export const toggleProjectsSidebar = () => setSidebarOpen(!sidebarOpen());
-
 const SHORTCUT = ["⌥", "⌘", "S"];
 const SIDEBAR_ID = "cutroom-projects-sidebar";
+
+export const projectsSidebarOpen = sidebarOpen;
+
+/**
+ * Hides or shows the sidebar, from its button, ⌥⌘S or the palette. Its
+ * button is in the sidebar while shown and in the top bar while hidden,
+ * so a focused copy goes away: the focus goes on to the one now shown
+ * rather than to nothing.
+ */
+export function toggleProjectsSidebar() {
+  const active = document.activeElement;
+  const fromButton = active instanceof HTMLElement && active.getAttribute("aria-controls") === SIDEBAR_ID;
+  setSidebarOpen(!sidebarOpen());
+  if (fromButton && active.getClientRects().length === 0) {
+    [...document.querySelectorAll<HTMLElement>(`[aria-controls="${SIDEBAR_ID}"]`)].find((button) => button.getClientRects().length > 0)?.focus();
+  }
+}
+
+const FOLLOW_UP_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"] as const;
+
+/**
+ * Swallows the rest of a double click begun on a button that went away
+ * under the pointer: without it the second press lands on what slid into
+ * its place, and on the canvas a double click adds a note or opens a card.
+ */
+function swallowFollowUp(first: MouseEvent) {
+  const press = { x: first.clientX, y: first.clientY, time: first.timeStamp };
+  const swallow = (event: Event) => {
+    const next = event as MouseEvent;
+    if (!isFollowUpPress(press, { x: next.clientX, y: next.clientY, time: next.timeStamp })) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of FOLLOW_UP_EVENTS) window.addEventListener(type, swallow, true);
+  setTimeout(() => {
+    for (const type of FOLLOW_UP_EVENTS) window.removeEventListener(type, swallow, true);
+  }, FOLLOW_UP_MS);
+}
 
 /** A left panel: its outline, with the part the sidebar takes filled while it is shown. */
 function SidebarPanelIcon(props: { open: boolean }) {
@@ -106,13 +143,9 @@ export function ProjectsSidebarToggle() {
   const label = () => (sidebarOpen() ? "Hide projects" : "Show projects");
   const toggle = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
     const pressed = event.currentTarget;
-    const focused = document.activeElement === pressed;
     toggleProjectsSidebar();
-    // The pressed button went away with what it hid, or as the bar's copy
-    // it was: the focus goes on to the one now shown rather than to nothing.
-    if (focused && pressed.getClientRects().length === 0) {
-      [...document.querySelectorAll<HTMLElement>(`[aria-controls="${SIDEBAR_ID}"]`)].find((button) => button.getClientRects().length > 0)?.focus();
-    }
+    // A press of the mouse (not a key) on a copy that has now gone.
+    if (event.detail > 0 && pressed.getClientRects().length === 0) swallowFollowUp(event);
   };
   return (
     <button
