@@ -2,6 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import { DEFAULT_FRAME_RATE, frameRateValue } from '@diffusionstudio/runtime/frame-rate';
+import { formatFrameTimecode } from '@diffusionstudio/runtime/timecode';
+
+import type { Rational } from '@diffusionstudio/runtime/frame-rate';
+
 export type TimeFormat = 'standard' | 'timecode' | 'frames';
 
 export const TIME_FORMAT_OPTIONS: { value: TimeFormat; label: string; example: string }[] = [
@@ -18,28 +23,22 @@ function pad(value: number) {
  * Formats a frame position into a display string according to the
  * selected {@link TimeFormat}.
  *
- * - `standard`: minutes, seconds and centiseconds (`MM:SS:CS`)
- * - `timecode`: hours, minutes, seconds and frames (`HH:MM:SS:FF`)
+ * - `standard`: minutes, seconds and centiseconds (`MM:SS:CS`) of the clock
+ * - `timecode`: the project's timecode, `HH:MM:SS:FF` (`HH:MM:SS;FF` in drop-frame)
  * - `frames`: the raw frame count (e.g. `30f`)
  */
-export function formatFrames(frame: number, fps: number, format: TimeFormat) {
-  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
+export function formatFrames(frame: number, rate: Rational, format: TimeFormat) {
+  const safeRate = rate.num > 0 && rate.den > 0 && Number.isFinite(rate.num / rate.den) ? rate : DEFAULT_FRAME_RATE;
   const safeFrame = Number.isFinite(frame) ? Math.max(0, frame) : 0;
 
   switch (format) {
     case 'frames':
       return `${Math.round(safeFrame)}f`;
-    case 'timecode': {
-      const totalSeconds = Math.floor(safeFrame / safeFps);
-      const hours = Math.floor(totalSeconds / 3600);
-      const minutes = Math.floor((totalSeconds % 3600) / 60);
-      const seconds = totalSeconds % 60;
-      const frames = Math.floor(safeFrame % safeFps);
-      return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}:${pad(frames)}`;
-    }
+    case 'timecode':
+      return formatFrameTimecode(Math.floor(safeFrame), safeRate);
     case 'standard':
     default: {
-      const t = safeFrame / safeFps;
+      const t = safeFrame / frameRateValue(safeRate);
       const minutes = Math.floor(t / 60);
       const seconds = Math.floor(t % 60);
       const centiseconds = Math.floor((t % 1) * 100);

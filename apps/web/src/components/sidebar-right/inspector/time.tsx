@@ -33,6 +33,7 @@ import { store } from "@/init";
 import { useTrait, useWorld } from "@diffusionstudio/koota-solid";
 import {
   Computed,
+  DEFAULT_FRAME_RATE,
   FrameRate,
   Geometry,
   PlaybackRate,
@@ -47,50 +48,12 @@ import {
 } from "@diffusionstudio/runtime";
 import { useDerived, useEditor } from "@/engine/hooks";
 import { editTime, trimIn, trimOut } from "@/engine/timing";
+import { formatTimeField, parseTimeField } from "./time-field";
 
 import type { Entity } from "koota";
 
 type TimeAddon = "inOut" | "playbackRate";
 type TimeAddons = Partial<Record<TimeAddon, boolean>>;
-
-function formatAsTimecode(seconds: number) {
-  if (!Number.isFinite(seconds)) return "00:00:00";
-
-  const totalSeconds = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const remaining = totalSeconds % 60;
-
-  return `${hours.toString().padStart(2, "0")}:${minutes
-    .toString()
-    .padStart(2, "0")}:${remaining.toString().padStart(2, "0")}`;
-}
-
-function parseTimeInput(value: string) {
-  const input = value.trim();
-  if (!input) return null;
-
-  if (!input.includes(":")) {
-    const seconds = Number.parseFloat(input);
-    if (!Number.isFinite(seconds) || seconds < 0) return null;
-    return seconds;
-  }
-
-  const parts = input.split(":").map((part) => part.trim());
-  if (parts.length !== 2 && parts.length !== 3) return null;
-  if (parts.some((part) => part.length === 0)) return null;
-
-  const numbers = parts.map((part) => Number.parseFloat(part));
-  if (numbers.some((part) => !Number.isFinite(part) || part < 0)) return null;
-
-  if (parts.length === 2) {
-    const [minutes, seconds] = numbers;
-    return minutes * 60 + seconds;
-  }
-
-  const [hours, minutes, seconds] = numbers;
-  return hours * 3600 + minutes * 60 + seconds;
-}
 
 type TimeSettingsProps = {
   selection: Entity[];
@@ -112,6 +75,7 @@ export function TimeSettings(props: TimeSettingsProps) {
   );
 
   const frameRate = useTrait(world, FrameRate);
+  const rate = () => frameRate() ?? DEFAULT_FRAME_RATE;
   const fps = () => frameRate()?.value ?? 30;
 
   const playbackRate = useTrait(entity, PlaybackRate);
@@ -125,9 +89,10 @@ export function TimeSettings(props: TimeSettingsProps) {
 
   const playbackRatePercent = createMemo(() => Math.round((playbackRate()?.value ?? 1) * 100));
 
-  const startSeconds = createMemo(() => start() / fps());
-  const endSeconds = createMemo(() => end() / fps());
-  const durationSeconds = createMemo(() => endSeconds() - startSeconds());
+  const length = createMemo(() => Math.max(0, end() - start()));
+  // What a press of the length's buttons adds or takes: a tenth of a second,
+  // in whole frames so the length stays on one.
+  const lengthStep = createMemo(() => Math.max(1, secondsToFrames(0.1, fps())));
 
   const supportsPlaybackRate = createMemo(() => entity().has(Geometry) && !isScene(entity()));
 
@@ -159,19 +124,25 @@ export function TimeSettings(props: TimeSettingsProps) {
   };
 
   const handleInChange = (event: Event & { currentTarget: HTMLInputElement }) => {
-    const parsed = parseTimeInput(event.currentTarget.value);
+    const parsed = parseTimeField(event.currentTarget.value, rate());
     if (parsed === null) return;
-    trimIn(world, entity(), secondsToFrames(parsed, fps()));
+    trimIn(world, entity(), parsed);
   };
 
   const handleOutChange = (event: Event & { currentTarget: HTMLInputElement }) => {
-    const parsed = parseTimeInput(event.currentTarget.value);
+    const parsed = parseTimeField(event.currentTarget.value, rate());
     if (parsed === null) return;
-    trimOut(world, entity(), secondsToFrames(parsed, fps()));
+    trimOut(world, entity(), parsed);
   };
 
-  const handleLengthChange = (durationSec: number) => {
-    trimOut(world, entity(), start() + secondsToFrames(durationSec, fps()));
+  const handleLengthChange = (frames: number) => {
+    trimOut(world, entity(), start() + frames);
+  };
+
+  const handleLengthInput = (event: Event & { currentTarget: HTMLInputElement }) => {
+    const parsed = parseTimeField(event.currentTarget.value, rate());
+    if (parsed === null) return;
+    handleLengthChange(parsed);
   };
 
   const toggleTrim = (checked: boolean) => {
@@ -233,19 +204,15 @@ export function TimeSettings(props: TimeSettingsProps) {
         contentClass="grid grid-cols-2 gap-2 min-w-0"
       >
         <ControlledTextField
-          value={Math.round(durationSeconds() * 10) / 10}
-          min={0}
-          step={0.1}
-          unit="s"
+          value={formatTimeField(length(), rate())}
           autoSelect
-          limitEvents
-          onNumber={handleLengthChange}
+          onChange={handleLengthInput}
         />
         <IncrementDecrementControl
           decrementLabel="Decrease length"
           incrementLabel="Increase length"
-          onDecrement={() => handleLengthChange(Math.max(0.1, durationSeconds() - 0.1))}
-          onIncrement={() => handleLengthChange(durationSeconds() + 0.1)}
+          onDecrement={() => handleLengthChange(Math.max(lengthStep(), length() - lengthStep()))}
+          onIncrement={() => handleLengthChange(length() + lengthStep())}
         />
       </ControlRow>
 
@@ -288,12 +255,12 @@ export function TimeSettings(props: TimeSettingsProps) {
             contentClass="grid grid-cols-2 gap-2 min-w-0"
           >
             <ControlledTextField
-              value={formatAsTimecode(startSeconds())}
+              value={formatTimeField(start(), rate())}
               autoSelect
               onChange={handleInChange}
             />
             <ControlledTextField
-              value={formatAsTimecode(endSeconds())}
+              value={formatTimeField(end(), rate())}
               autoSelect
               onChange={handleOutChange}
             />

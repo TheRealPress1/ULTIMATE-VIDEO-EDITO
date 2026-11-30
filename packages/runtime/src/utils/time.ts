@@ -9,6 +9,8 @@ import {
 } from '../traits';
 import { getParentNode } from '../queries/hierarchy';
 import { getSourceDuration } from '../actions/assets';
+import { secondsToFramesAt } from './frame-rate';
+import { formatFrameTimecode, mediaTimecodeRate, timecodeOf } from './timecode';
 
 import type { Entity, World } from 'koota';
 import type { Asset } from '@diffusionstudio/assets';
@@ -38,21 +40,10 @@ export function defaultDurationFrames(world: World): number {
 	return secondsToFrames(DEFAULT_DURATION_SECONDS, world.get(FrameRate)?.value ?? 30);
 }
 
-function splitTimecode(seconds: number, frameRate: number): [hours: number, minutes: number, seconds: number, frames: number] {
-	const fps = Math.max(1, Math.round(frameRate));
-	const totalFrames = Math.round(seconds * fps);
-	const totalSeconds = Math.floor(totalFrames / fps);
-	return [
-		Math.floor(totalSeconds / 3600),
-		Math.floor((totalSeconds % 3600) / 60),
-		totalSeconds % 60,
-		totalFrames % fps,
-	];
-}
-
-/** `HH:MM:SS:FF`, fixed width so ruler ticks line up. */
+/** `HH:MM:SS:FF` (`HH:MM:SS;FF` in drop-frame), fixed width so ruler ticks line up. */
 export function formatTimestamp(seconds: number, frameRate: number): string {
-	return splitTimecode(seconds, frameRate).map((v) => String(v).padStart(2, '0')).join(':');
+	const rate = mediaTimecodeRate(frameRate);
+	return formatFrameTimecode(secondsToFramesAt(seconds, rate), rate);
 }
 
 /**
@@ -61,8 +52,10 @@ export function formatTimestamp(seconds: number, frameRate: number): string {
  * ambiguous once the empty ones are gone.
  */
 export function formatTimecode(seconds: number, frameRate: number): string {
+	const rate = mediaTimecodeRate(frameRate);
+	const { hours, minutes, seconds: wholeSeconds, frames } = timecodeOf(secondsToFramesAt(seconds, rate), rate);
 	const units = ['h', 'm', 's', 'f'];
-	const stamp = splitTimecode(seconds, frameRate)
+	const stamp = [hours, minutes, wholeSeconds, frames]
 		.map((value, i) => (value === 0 ? '' : `${String(value).padStart(2, '0')}${units[i]}`))
 		.join('');
 	return stamp || '0f';

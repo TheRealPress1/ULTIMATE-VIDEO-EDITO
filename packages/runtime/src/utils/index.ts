@@ -2,6 +2,7 @@
 export * from './assert';
 export * from './async';
 export * from './color';
+export * from './frame-rate';
 export * from './generating';
 export * from './source-failure';
 export * from './text';
@@ -10,4 +11,5 @@ export * from './stroke';
 export * from './surface';
 export * from './text-motion';
 export * from './time';
+export * from './timecode';
 export * from './transition';

@@ -4,7 +4,7 @@
 
 import { createMemo } from "solid-js";
 import { useTrait, useWorld } from "@diffusionstudio/koota-solid";
-import { Computed, FrameRate, Playback, setPlayhead, stopPlayback, togglePlayback } from "@diffusionstudio/runtime";
+import { Computed, DEFAULT_FRAME_RATE, FrameRate, Playback, setPlayhead, stopPlayback, togglePlayback } from "@diffusionstudio/runtime";
 import { useActiveScene, useDerived } from "@/engine/hooks";
 import { seekBy } from "@/engine/input/shortcuts";
 import { formatFrames } from "@/components/timeline/time-format";
@@ -23,7 +23,7 @@ export function MonitorBar() {
   const now = useDerived(() => scene()?.get(Computed)?.localTime ?? 0);
   const duration = useDerived(() => scene()?.get(Computed)?.duration ?? 0);
 
-  const fps = () => frameRate()?.value ?? 30;
+  const rate = () => frameRate() ?? DEFAULT_FRAME_RATE;
   const last = () => Math.max(0, duration() - 1);
   const progress = createMemo(() => (last() > 0 ? Math.min(1, Math.max(0, now() / last())) : 0));
   const playing = () => playback()?.playing ?? false;
@@ -71,7 +71,7 @@ export function MonitorBar() {
       </div>
       <div class="cutroom-monitor-row">
         <div class="cutroom-monitor-time">
-          <span class="cutroom-timecode">{formatFrames(now(), fps(), "timecode")}</span>
+          <span class="cutroom-timecode">{formatFrames(now(), rate(), "timecode")}</span>
           <span class="cutroom-monitor-fit">Fit</span>
         </div>
         <div class="cutroom-transport">
@@ -91,7 +91,7 @@ export function MonitorBar() {
             <Icon name="timeline.go-to-end" />
           </button>
         </div>
-        <span class="cutroom-monitor-total">{formatFrames(duration(), fps(), "timecode")}</span>
+        <span class="cutroom-monitor-total">{formatFrames(duration(), rate(), "timecode")}</span>
       </div>
     </div>
   );

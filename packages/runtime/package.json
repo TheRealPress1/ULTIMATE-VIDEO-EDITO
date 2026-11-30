@@ -9,7 +9,9 @@
     ".": "./src/index.ts",
     "./traits": "./src/traits/index.ts",
     "./systems": "./src/systems/index.ts",
-    "./media": "./src/media/index.ts"
+    "./media": "./src/media/index.ts",
+    "./frame-rate": "./src/utils/frame-rate.ts",
+    "./timecode": "./src/utils/timecode.ts"
   },
   "scripts": {
     "check": "tsc --noEmit"

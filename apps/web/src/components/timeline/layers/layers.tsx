@@ -7,6 +7,7 @@ import { useTrait, useWorld } from '@diffusionstudio/koota-solid';
 import {
   ClipHeight,
   Computed,
+  DEFAULT_FRAME_RATE,
   FrameRate,
   getSelection,
   Playback,
@@ -78,7 +79,7 @@ export function Layers() {
     store.define<TimeFormat>('timeline.timeFormat', 'standard'),
   );
 
-  const clock = createMemo(() => formatFrames(now(), frameRate()?.value ?? 30, timeFormat()));
+  const clock = createMemo(() => formatFrames(now(), frameRate() ?? DEFAULT_FRAME_RATE, timeFormat()));
 
   // What the height menu ticks: the height the rows share, or none of them if
   // they differ.
