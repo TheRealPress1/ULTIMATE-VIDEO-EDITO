@@ -8,10 +8,12 @@
 import { ALL_FORMATS, BlobSource, Input, UrlSource } from 'mediabunny';
 
 import { isMaskFileHead, MASK_MIME_TYPE, readMaskHeader } from './mask';
+import { readTimecodeTrack, timecodeTag } from './start-timecode';
+import { fractionText, scanVideoTrack } from './video-timing';
 
-import type { InputTrack } from 'mediabunny';
+import type { InputTrack, InputVideoTrack } from 'mediabunny';
 import type { MaskRecipe } from './mask';
-import type { Asset } from './types';
+import type { Asset, VideoAsset } from './types';
 
 export const DEFAULT_SEQUENCE_FPS = 30;
 
@@ -19,12 +21,15 @@ export const DEFAULT_SEQUENCE_FPS = 30;
 export type ProbeResult = Extract<
 	| { type: 'IMAGE'; width: number; height: number }
 	| { type: 'AUDIO'; duration: number; sampleRate: number; channels: number }
-	| { type: 'VIDEO'; duration: number; width: number; height: number; frameRate: number; bitRate: number; sampleRate?: number; channels?: number }
+	| ({ type: 'VIDEO'; duration: number; width: number; height: number; frameRate: number; bitRate: number; sampleRate?: number; channels?: number } & VideoTimingFields)
 	| { type: 'TRANSCRIPT' }
 	| { type: 'SCRIPT' }
 	| { type: 'MASK'; width: number; height: number; frameRate: number; duration: number; recipe?: MaskRecipe },
 	{ type: Asset['type'] }
 >;
+
+/** What a video's container says about its frames and colour, beyond the averaged rate (see `VideoAsset`). */
+type VideoTimingFields = Pick<VideoAsset, 'frameRateFraction' | 'variableFrameRate' | 'startTimecode' | 'colorPrimaries' | 'colorTransfer'>;
 
 const TRANSCRIPT_TYPES = new Set(['application/json', 'application/x-subrip', 'text/vtt']);
 
@@ -160,7 +165,9 @@ export async function probeMedia(file: Blob, mimeType: string): Promise<ProbeRes
 
 		const videoTrack = await input.getPrimaryVideoTrack();
 		if (!videoTrack) throw new Error('Video track not found');
-		const stats = await videoTrack.computePacketStats();
+		// One pass over the packets, as `computePacketStats` made: `frameRate`
+		// stays the average it was, which is what playback indexes frames by.
+		const { stats, timing } = await scanVideoTrack(videoTrack);
 
 		return {
 			type: 'VIDEO',
@@ -171,10 +178,40 @@ export async function probeMedia(file: Blob, mimeType: string): Promise<ProbeRes
 			duration: await trackContentDuration(videoTrack),
 			...(sampleRate === undefined ? {} : { sampleRate }),
 			...(channels === undefined ? {} : { channels }),
+			...(timing ? { frameRateFraction: fractionText(timing.rate), variableFrameRate: timing.variable } : {}),
+			...(await videoDescription(file, input, videoTrack)),
 		};
 	}
 
 	throw new Error(`Unsupported file type: ${mimeType}`);
+}
+
+/**
+ * The start timecode and the colour space a video's container records,
+ * each only when it does. Neither is worth failing a probe over: a file
+ * that plays is a file the library takes.
+ */
+async function videoDescription(file: Blob, input: Input, track: InputVideoTrack): Promise<Pick<VideoTimingFields, 'startTimecode' | 'colorPrimaries' | 'colorTransfer'>> {
+	const [timecode, color] = await Promise.all([
+		startTimecode(file, input).catch(() => null),
+		track.getColorSpace().catch(() => null),
+	]);
+	return {
+		...(timecode ? { startTimecode: timecode } : {}),
+		...(color?.primaries ? { colorPrimaries: color.primaries } : {}),
+		...(color?.transfer ? { colorTransfer: color.transfer } : {}),
+	};
+}
+
+/** The timecode a file starts at: its timecode track's, else a `TIMECODE` tag's; null when it has neither. */
+export async function startTimecode(file: Blob, input: Input): Promise<string | null> {
+	const format = await input.getFormat();
+	if (/mp4|quicktime|mov/i.test(format.name)) {
+		const track = await readTimecodeTrack(file);
+		if (track) return track;
+	}
+	const tags = await input.getMetadataTags();
+	return timecodeTag(tags.raw as Record<string, unknown> | undefined);
 }
 
 const FRAME_NAME = /^(.*?)(\d+)\.(png|jpe?g|webp|gif|avif|bmp)$/i;

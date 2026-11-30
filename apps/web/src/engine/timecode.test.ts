@@ -10,6 +10,7 @@ import {
 import { formatTimecode, formatTimestamp, framesToSeconds, secondsToFrames } from '../../../../packages/runtime/src/utils/time';
 import { formatFrames } from '@/components/timeline/time-format';
 import { rulerLabel } from './timeline/ruler-scale';
+import { timecodeLabel } from '../../../../packages/assets/src/start-timecode';
 
 import type { Rational } from '../../../../packages/runtime/src/utils/frame-rate';
 
@@ -250,6 +251,18 @@ describe('the timeline clock', () => {
 			const monitor = `${String(hh * 60 + mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 			const clock = formatFrames(frame, r, 'standard').slice(0, -3);
 			if (clock !== monitor) wrong.push(`${frame}: ${clock} against ${monitor}`);
+		}
+		expect(wrong).toEqual([]);
+	});
+});
+
+describe('the timecode a file starts at', () => {
+	it.each(STANDARD_FRAME_RATES.map((r) => [name(r), r] as const))('reads a timecode track\'s count as the editor labels that frame at %s', (_, r) => {
+		// The library reads the count without the runtime (it has no world), so its labels are checked against the one timecode here.
+		const format = { framesPerSecond: timecodeBase(r), dropFrame: isDropFrame(r) };
+		const wrong: string[] = [];
+		for (let frame = 0; frame <= hours(25, r); frame += 211) {
+			if (timecodeLabel(frame, format) !== formatFrameTimecode(frame, r)) wrong.push(`${frame}: ${timecodeLabel(frame, format)}`);
 		}
 		expect(wrong).toEqual([]);
 	});
