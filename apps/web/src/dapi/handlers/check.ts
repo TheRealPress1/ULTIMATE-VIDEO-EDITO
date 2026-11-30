@@ -10,6 +10,7 @@ import {
 } from "@diffusionstudio/runtime";
 
 import { resolveNode } from "../lib/nodes";
+import { generatedElements, generatedWarning } from "@/engine/generated-elements";
 import { betweenCutsOfOneRecording, canvasBounds, inheritLook, shortVisibleStretches, stretchLayer, visibleStretches } from "@/engine/visible-stretches";
 
 import type { CheckIssue } from "@diffusionstudio/dapi";
@@ -258,6 +259,11 @@ export const check: ToolHandler<"check"> = async ({ id, minVisibleSeconds = 0.4 
     };
   }
   issues.push(...state.issues);
+  // Not a mistake in the cut, but clips the person cannot trim or move by
+  // hand: the agent that wrote them hears it before the person finds out.
+  for (const element of generatedElements(world, target)) {
+    issues.push({ code: "generated", severity: "warning", node: element.source, message: generatedWarning(element) });
+  }
 
   return {
     stats: {

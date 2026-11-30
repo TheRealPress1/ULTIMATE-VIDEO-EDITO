@@ -11,10 +11,12 @@ bundled files apply it. Keep one-off project media with its project.
 | `assets/components/title-card.tsx` | Add a title and optional qualifier | Follow title and subtitle limits in `design.md` |
 | `assets/components/lower-third.tsx` | Add a name and detail over footage | Keep both lines inside the text safe area |
 | `assets/components/callout.tsx` | Add a short label and value | Use it for one fact, not a paragraph |
-| `assets/components/media-grid.tsx` | Place one, two, or four media sources | A two-up layout stacks in portrait and sits side by side otherwise |
+| `assets/components/media-grid.tsx` | The slots for one, two, or four media sources | Geometry only: write one `<video>` or `<image>` per slot. A two-up layout stacks in portrait and sits side by side otherwise |
 
 Components do not own a `<scene>`. Read the matching source for its inputs and copy only the
-files the project needs.
+files the project needs. Use each component once in a project: a component used twice is one
+element in the file for both copies, and the editor refuses to edit either by hand. For a second
+title or callout, write its elements out again with ids of their own.
 
 ## Compositions
 
@@ -25,7 +27,7 @@ files the project needs.
 | `assets/compositions/end-card.tsx` | A plain end card | 9:16 | `title`, `cta` |
 
 Compositions own `<scene>`, timing, and editable inputs. They are starting points, not a second
-component system.
+component system: each clip in them is its own element.
 
 
 ## Select media

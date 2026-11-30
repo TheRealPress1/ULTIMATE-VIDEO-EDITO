@@ -1,24 +1,12 @@
-import type { Fit, Time } from "@diffusionstudio/jsx";
 import { layoutMetrics } from "./tokens";
 
-export type MediaGridItem = {
-  name: string;
-  src: string;
-  sourceIn?: Time;
-  objectFit?: Fit;
-  muted: boolean;
-};
+// The geometry of a one-, two- or four-up layout, not a component: place each
+// source as its own `<video>` (or `<image>`) at a slot, so every clip stays an
+// element of its own that can be trimmed, moved and resized by hand. A grid
+// rendered from a list is one element in the file for all its clips, and the
+// editor refuses to edit them one by one. See `compositions/product-tour.tsx`.
 
-export type MediaGridProps = {
-  width: number;
-  height: number;
-  start: Time;
-  end: Time;
-  items: readonly MediaGridItem[];
-  name?: string;
-};
-
-type Slot = {
+export type Slot = {
   x: number;
   y: number;
   width: number;
@@ -28,7 +16,7 @@ type Slot = {
 
 export function mediaGridSlots(width: number, height: number, count: number): Slot[] {
   if (count !== 1 && count !== 2 && count !== 4) {
-    throw new Error(`MediaGrid needs 1, 2, or 4 items; received ${count}.`);
+    throw new Error(`A media grid has 1, 2, or 4 slots; asked for ${count}.`);
   }
 
   if (count === 1) {
@@ -78,36 +66,4 @@ export function mediaGridSlots(width: number, height: number, count: number): Sl
       cornerRadius,
     },
   ];
-}
-
-export function MediaGrid(props: MediaGridProps) {
-  const slots = mediaGridSlots(props.width, props.height, props.items.length);
-  const gridName = props.name ?? "Media grid";
-
-  return (
-    <>
-      {props.items.map((item, index) => {
-        const slot = slots[index];
-
-        return (
-          <sequence name={`${gridName} — ${item.name}`}>
-            <video
-              name={item.name}
-              src={item.src}
-              start={props.start}
-              end={props.end}
-              sourceIn={item.sourceIn}
-              x={slot.x}
-              y={slot.y}
-              width={slot.width}
-              height={slot.height}
-              cornerRadius={slot.cornerRadius}
-              objectFit={item.objectFit ?? "contain"}
-              muted={item.muted}
-            />
-          </sequence>
-        );
-      })}
-    </>
-  );
 }

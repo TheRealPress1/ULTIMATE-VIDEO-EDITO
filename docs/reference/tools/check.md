@@ -1,6 +1,6 @@
 # check
 
-Check a node's subtree for obvious structural mistakes, without rendering (local analysis, no credits): spans where no visual is scheduled (likely black frames), children that never become visible, zero-duration or fully transparent nodes, assets that failed to load, and full-frame shots on screen too briefly between two others — plus subtree stats (node count by kind, nesting depth, played duration). Times in issue ranges are seconds relative to the node's start — for a scene whose workarea starts at 0, the same clock capture uses. Structural only: a scheduled clip can still render black (dark footage, content smaller than the canvas), so confirm suspicious spans visually with capture.
+Check a node's subtree for obvious structural mistakes, without rendering (local analysis, no credits): spans where no visual is scheduled (likely black frames), children that never become visible, zero-duration or fully transparent nodes, assets that failed to load, full-frame shots on screen too briefly between two others, and elements the code renders more than once, whose copies the editor refuses to edit by hand — plus subtree stats (node count by kind, nesting depth, played duration). Times in issue ranges are seconds relative to the node's start — for a scene whose workarea starts at 0, the same clock capture uses. Structural only: a scheduled clip can still render black (dark footage, content smaller than the canvas), so confirm suspicious spans visually with capture.
 
 | | |
 | --- | --- |
@@ -30,6 +30,10 @@ An owned stretch shorter than `minVisibleSeconds` with another stretch on each s
 
 The pass reads the resolved timeline, not pixels, and only what it can judge statically. Layers that are masked or clipped, keyframed or animated, blended in a mode other than normal, rotated or skewed, or letterboxed inside their box (`objectFit="contain"`), or that sit under an ancestor that is, never own a stretch; `stats.visibility.skipped` lists them with the reason, so capture those spans to judge them by eye. The sweep visits clip edges only, so long scenes cost no more than their clip count. At most 50 short stretches are reported as issues; `shortStretches` gives the full count.
 
+## Clips the code renders more than once
+
+The items of a `.map`, the elements of a component used twice, and a `<For>` the editor cannot write out are each one element in the file for every copy on the canvas, so the editor refuses a hand edit to any copy: it would change them all (see [lifecycle](../jsx/lifecycle.md#edits-come-back)). Each such element is a `generated` warning, once per element the copies are of, at the top of a copy: a list of clips with a fade in each is one warning, on the clip. `node` is the copies' shared stamp, and the message says how many copies the project renders (in every scene, not only the checked one), what renders them, and whether **Make clips editable** in the editor can write them out or why not. To make them editable, write each copy as its own element with a literal id. A `<For>` the editor writes out by itself before an edit reaches it is not reported, and a lock does not hide a copy.
+
 ## Output
 
 One JSON object:
@@ -51,7 +55,7 @@ One JSON object:
     };
   };
   issues: Array<{
-    code: "black-frames" | "no-visuals" | "never-visible" | "zero-duration" | "transparent" | "source-error" | "short-visible-stretch";
+    code: "black-frames" | "no-visuals" | "never-visible" | "zero-duration" | "transparent" | "source-error" | "short-visible-stretch" | "generated";
     severity: "error" | "warning";
     message: string;
     node?: string;                    // source stamp of the offending node; absent for subtree-wide issues
@@ -71,6 +75,7 @@ One JSON object:
 | `transparent` | warning | A node with static opacity 0 (nodes with keyframes are given the benefit of the doubt) |
 | `source-error` | error | An asset that failed to load, with the failure message |
 | `short-visible-stretch` | warning | A full-frame shot on screen for less than `minVisibleSeconds` between two others; `node` is the shot, `ranges` its span (see [Visible stretches](#visible-stretches)) |
+| `generated` | warning | An element the code renders more than once, whose copies refuse hand edits; `node` is their shared stamp (see [Clips the code renders more than once](#clips-the-code-renders-more-than-once)) |
 
 ## Severity and the shell
 

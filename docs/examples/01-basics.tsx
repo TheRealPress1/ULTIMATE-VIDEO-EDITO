@@ -1,5 +1,5 @@
-/* The everyday composition: sequenced A-roll, an image overlay, data-driven
- * titles via <For>, and a music bed under everything.
+/* The everyday composition: sequenced A-roll, an image overlay, two titles
+ * on a track of their own, and a music bed under everything.
  *
  *   cp examples/01-basics.tsx ~/Projects/basics/index.tsx
  *   diffusion open ~/Projects/basics
@@ -10,40 +10,16 @@
  * A <sequence> does not place its children: each clip gets an explicit
  * `start`, the next clip starts where the previous one ends, and the
  * dissolve declared on the outgoing clip is centered on that cut.
+ *
+ * Every clip and title is its own element, even the two titles that share
+ * a look: an element rendered from a list or a component used twice is one
+ * element in the file for all its copies, and the editor refuses to edit one
+ * copy by hand.
  */
-
-import { For } from "solid-js";
-import type { Time } from "@diffusionstudio/jsx";
 
 const VIDEOS = "https://mdn.github.io/shared-assets/videos";
 const MUSIC = "https://mdn.github.io/webaudio-examples/audio-basics/outfoxing.mp3";
 const STILL = "https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg";
-
-const TITLES: { text: string; start: Time; end: Time }[] = [
-  { text: "Chapter One", start: 1, end: 5 },
-  { text: "Chapter Two", start: 7, end: 11 },
-];
-
-function Title(props: { text: string; start: Time; end: Time }) {
-  return (
-    <text
-      width={1920}
-      height={1080}
-      textAlign="center"
-      textBaseline="middle"
-      color="#FFFFFF"
-      fontFamily="Inter"
-      fontSize={120}
-      fontWeight="bold"
-      start={props.start}
-      end={props.end}
-    >
-      {props.text}
-      <animation type="fade" duration={0.5} />
-      <animation type="fade" phase="out" duration={0.5} />
-    </text>
-  );
-}
 
 export default function Basics() {
   return (
@@ -74,7 +50,42 @@ export default function Basics() {
         {/* picture-in-picture overlay; media covers its box by default */}
         <image src={STILL} x={1400} y={64} width={440} height={248} cornerRadius={24} start={0} end={12} />
 
-        <For each={TITLES}>{(t) => <Title {...t} />}</For>
+        <sequence name="Titles">
+          <text
+            id="chapter-one"
+            width={1920}
+            height={1080}
+            textAlign="center"
+            textBaseline="middle"
+            color="#FFFFFF"
+            fontFamily="Inter"
+            fontSize={120}
+            fontWeight="bold"
+            start={1}
+            end={5}
+          >
+            Chapter One
+            <animation type="fade" duration={0.5} />
+            <animation type="fade" phase="out" duration={0.5} />
+          </text>
+          <text
+            id="chapter-two"
+            width={1920}
+            height={1080}
+            textAlign="center"
+            textBaseline="middle"
+            color="#FFFFFF"
+            fontFamily="Inter"
+            fontSize={120}
+            fontWeight="bold"
+            start={7}
+            end={11}
+          >
+            Chapter Two
+            <animation type="fade" duration={0.5} />
+            <animation type="fade" phase="out" duration={0.5} />
+          </text>
+        </sequence>
 
         <audio name="Music bed" src={MUSIC} start={0} end={12} volume={-16} />
       </scene>

@@ -1,5 +1,5 @@
 import { LowerThird } from "../components/lower-third";
-import { MediaGrid } from "../components/media-grid";
+import { mediaGridSlots } from "../components/media-grid";
 import { colors } from "../components/tokens";
 
 // Use 1920×1080, 1080×1920, or 1080×1080.
@@ -7,6 +7,12 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 const PHASE = 3;
 const DURATION = PHASE * 4;
+
+// Full frame, then two-up, four-up, and full frame again. Every clip is its
+// own element on a track per source, so each one can be edited by hand.
+const [full] = mediaGridSlots(WIDTH, HEIGHT, 1);
+const [twoFirst, twoSecond] = mediaGridSlots(WIDTH, HEIGHT, 2);
+const [fourFirst, fourSecond, fourThird, fourFourth] = mediaGridSlots(WIDTH, HEIGHT, 4);
 
 const inputs = {
   primaryVideoSrc: "",
@@ -41,49 +47,133 @@ export default function ProductTour() {
       height={HEIGHT}
       fill={colors.background}
     >
-      <MediaGrid
-        name="Full product view"
-        width={WIDTH}
-        height={HEIGHT}
-        start={0}
-        end={PHASE}
-        items={[{ name: "Primary product view", src: primary, sourceIn: 0, muted: false }]}
-      />
+      <sequence id="primary-track" name="V1 Primary">
+        <video
+          id="primary-full"
+          name="Primary product view"
+          src={primary}
+          start={0}
+          end={PHASE}
+          sourceIn={0}
+          x={full.x}
+          y={full.y}
+          width={full.width}
+          height={full.height}
+          cornerRadius={full.cornerRadius}
+          objectFit="contain"
+        />
+        <video
+          id="primary-two-up"
+          name="Primary product view"
+          src={primary}
+          start={PHASE}
+          end={PHASE * 2}
+          sourceIn={PHASE}
+          x={twoFirst.x}
+          y={twoFirst.y}
+          width={twoFirst.width}
+          height={twoFirst.height}
+          cornerRadius={twoFirst.cornerRadius}
+          objectFit="contain"
+        />
+        <video
+          id="primary-four-up"
+          name="Primary product detail"
+          src={primary}
+          start={PHASE * 2}
+          end={PHASE * 3}
+          sourceIn={PHASE * 2}
+          x={fourFirst.x}
+          y={fourFirst.y}
+          width={fourFirst.width}
+          height={fourFirst.height}
+          cornerRadius={fourFirst.cornerRadius}
+          objectFit="contain"
+        />
+        <video
+          id="primary-final"
+          name="Primary product view"
+          src={primary}
+          start={PHASE * 3}
+          end={DURATION}
+          sourceIn={PHASE * 3}
+          x={full.x}
+          y={full.y}
+          width={full.width}
+          height={full.height}
+          cornerRadius={full.cornerRadius}
+          objectFit="contain"
+        />
+      </sequence>
 
-      <MediaGrid
-        name="Two product views"
-        width={WIDTH}
-        height={HEIGHT}
-        start={PHASE}
-        end={PHASE * 2}
-        items={[
-          { name: "Primary product view", src: primary, sourceIn: PHASE, muted: false },
-          { name: "Secondary product view", src: secondary, sourceIn: 0, muted: true },
-        ]}
-      />
+      <sequence id="secondary-track" name="V2 Secondary">
+        <video
+          id="secondary-two-up"
+          name="Secondary product view"
+          src={secondary}
+          start={PHASE}
+          end={PHASE * 2}
+          sourceIn={0}
+          x={twoSecond.x}
+          y={twoSecond.y}
+          width={twoSecond.width}
+          height={twoSecond.height}
+          cornerRadius={twoSecond.cornerRadius}
+          objectFit="contain"
+          muted
+        />
+        <video
+          id="secondary-four-up"
+          name="Secondary product detail"
+          src={secondary}
+          start={PHASE * 2}
+          end={PHASE * 3}
+          sourceIn={0}
+          x={fourSecond.x}
+          y={fourSecond.y}
+          width={fourSecond.width}
+          height={fourSecond.height}
+          cornerRadius={fourSecond.cornerRadius}
+          objectFit="contain"
+          muted
+        />
+      </sequence>
 
-      <MediaGrid
-        name="Four product details"
-        width={WIDTH}
-        height={HEIGHT}
-        start={PHASE * 2}
-        end={PHASE * 3}
-        items={[
-          { name: "Primary product detail", src: primary, sourceIn: PHASE * 2, muted: false },
-          { name: "Secondary product detail", src: secondary, sourceIn: 0, muted: true },
-          { name: "Third product detail", src: detailVideo, sourceIn: 0, muted: true },
-          { name: "Fourth product detail", src: fourth, sourceIn: 0, muted: true },
-        ]}
-      />
+      <sequence id="third-track" name="V3 Third detail">
+        <video
+          id="third-four-up"
+          name="Third product detail"
+          src={detailVideo}
+          start={PHASE * 2}
+          end={PHASE * 3}
+          sourceIn={0}
+          x={fourThird.x}
+          y={fourThird.y}
+          width={fourThird.width}
+          height={fourThird.height}
+          cornerRadius={fourThird.cornerRadius}
+          objectFit="contain"
+          muted
+        />
+      </sequence>
 
-      <MediaGrid
-        name="Final product view"
-        width={WIDTH}
-        height={HEIGHT}
-        start={PHASE * 3}
-        end={DURATION}
-        items={[{ name: "Primary product view", src: primary, sourceIn: PHASE * 3, muted: false }]}
-      />
+      <sequence id="fourth-track" name="V4 Fourth detail">
+        <video
+          id="fourth-four-up"
+          name="Fourth product detail"
+          src={fourth}
+          start={PHASE * 2}
+          end={PHASE * 3}
+          sourceIn={0}
+          x={fourFourth.x}
+          y={fourFourth.y}
+          width={fourFourth.width}
+          height={fourFourth.height}
+          cornerRadius={fourFourth.cornerRadius}
+          objectFit="contain"
+          muted
+        />
+      </sequence>
 
       <LowerThird
         width={WIDTH}

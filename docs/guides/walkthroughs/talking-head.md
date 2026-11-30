@@ -38,37 +38,24 @@ Every supported track is cut together, captions are remapped, a recovery version
 
 ## 4. Or lay out the A-roll by hand
 
-When the edit needs JSX instead, for example to mix takes from several files, chain the kept source ranges back to back. The values below are illustrative; use verified word edges.
+When the edit needs JSX instead, for example to mix takes from several files, write one `<video>` per kept source range, back to back: each clip starts at the previous clip's `start` plus that clip's `sourceOut` minus its `sourceIn`. Work the starts out as you write and write the numbers, one element per clip with an id of its own, so each clip can be trimmed and moved by hand; clips rendered from a list cannot be (see [the editor guide](../../skills/editor.md#build-the-edit)). The values below are illustrative; use verified word edges.
 
 ```tsx
-import { For } from "solid-js";
-
 const raw = "footage/tip-take-2.mov";
-// Kept source ranges, in order.
-const kept = [
-  { sourceIn: 12.36, sourceOut: 17.08 }, // opener, third attempt
-  { sourceIn: 21.5, sourceOut: 26.94 },  // point one
-  { sourceIn: 31.12, sourceOut: 33.4 },  // pickup replacing a flubbed clause
-  { sourceIn: 40.77, sourceOut: 47.3 },  // close, ending on the last word
-];
-let cursor = 0;
-const clips = kept.map((range) => {
-  const start = cursor;
-  cursor += range.sourceOut - range.sourceIn;
-  return { ...range, start };
-});
 
 export default function Tip() {
   return (
     <stage>
       <scene id="tip" name="Tip" width={1080} height={1920} active>
-        <sequence name="Kept takes">
-          <For each={clips}>
-            {(clip) => (
-              <video src={raw} start={clip.start} sourceIn={clip.sourceIn}
-                sourceOut={clip.sourceOut} width={1080} height={1920} />
-            )}
-          </For>
+        <sequence id="kept" name="V1 Kept takes">
+          <video id="opener" name="Opener, third attempt" src={raw}
+            start={0} sourceIn={12.36} sourceOut={17.08} width={1080} height={1920} />
+          <video id="point-one" name="Point one" src={raw}
+            start={4.72} sourceIn={21.5} sourceOut={26.94} width={1080} height={1920} />
+          <video id="pickup" name="Pickup replacing a flubbed clause" src={raw}
+            start={10.16} sourceIn={31.12} sourceOut={33.4} width={1080} height={1920} />
+          <video id="close" name="Close, ending on the last word" src={raw}
+            start={12.44} sourceIn={40.77} sourceOut={47.3} width={1080} height={1920} />
         </sequence>
       </scene>
     </stage>

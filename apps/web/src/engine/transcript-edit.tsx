@@ -60,7 +60,21 @@ const ALLOWED_SUBTREE = new Set(['videoPaint', 'imagePaint', 'solidPaint', 'line
 const neutral = (value: unknown, expected = 0) => value === undefined || value === false || value === expected;
 const signature = (tree: AuthoredTree) => JSON.stringify(cloneReframeTree(tree), (_key, value: unknown) => typeof value === 'number' && !Number.isFinite(value) ? String(value) : value);
 
+/**
+ * Refuses a scene the edit could not replace the layers of: the editor makes
+ * no edit to a locked layer, nor to one the project's code renders more than
+ * once (see `DocumentEditor.blocked`), so the cut would be inserted and the
+ * original left playing beside it, in the file as on the canvas.
+ */
+function assertReplaceable(world: World, scene: Entity): void {
+	const editor = getDocumentEditor(world);
+	const reasons = [scene, ...getEntityChildren(world, scene)].map((node) => editor.blocked(node));
+	if (reasons.includes('generated')) throw new Error("This scene's layers come from a list in the project's code (a .map, or a component used more than once), so the transcript edit could not take them out and they would stay beside the cut. Make them editable first (right-click a clip: Make clips editable), or write each clip as its own element, then inspect the transcript again.");
+	if (reasons.includes('locked')) throw new Error('A locked track or clip in this scene would stay as it is beside the cut. Unlock it before editing the scene by transcript.');
+}
+
 function collectLayers(world: World, scene: Entity, fps: number, duration: number): TranscriptEditLayer[] {
+	assertReplaceable(world, scene);
 	let captionCount = 0;
 	const validateDescendants = (tree: AuthoredTree) => {
 		if (tree.props.syncTo !== undefined || tree.props.transition) throw new Error('Transcript editing does not support audio sync links or transitions. Resolve those first.');
@@ -238,7 +252,8 @@ export async function applyTranscriptEdit(world: World, dir: string, scene: Enti
 			const current = authoredTree(world, scene);
 			if (!current || signature(current) !== stored.treeSignature) throw new Error('The scene changed after the transcript was inspected. Reload it before applying edits.');
 		};
-		assertCurrent();
+		// An agent's edit applied in place can leave the scene saying the same, rendered from a list now.
+		assertCurrent(); assertReplaceable(world, scene);
 		const plan = planTranscriptEdit(stored.layers, stored.snapshot.words, ranges.map((range) => ({ ...range })), stored.snapshot.duration, stored.snapshot.frameRate);
 		await flushProjectEdits(dir); assertCurrent();
 		await verifyMedia(stored.media, library, assertCurrent); assertCurrent();
@@ -262,7 +277,9 @@ export async function applyTranscriptEdit(world: World, dir: string, scene: Enti
 			for (const tree of plan.children) {
 				if (!editor.insertElement(scene, () => renderAuthored(tree))[0]) throw new Error('A replacement timeline layer could not be created.');
 			}
+			// A layer the editor would not take out stays beside the cut: put the cut back instead.
 			editor.remove(originalChildren);
+			if (originalChildren.some((node) => node.isAlive())) throw new Error("The scene's original layers could not be taken out, so the transcript edit was not applied.");
 			replaced = true;
 			editor.editProperty(scene, 'workarea', false);
 		} catch (error) {

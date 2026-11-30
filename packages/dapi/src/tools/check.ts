@@ -14,6 +14,7 @@ export const CheckIssueCode = z.enum([
   "transparent",
   "source-error",
   "short-visible-stretch",
+  "generated",
 ]);
 
 /**
@@ -35,7 +36,7 @@ export const check = defineTool({
   name: "check",
   title: "Check structure",
   description:
-    "Check a node's subtree for obvious structural mistakes, without rendering (local analysis, no credits): spans where no visual is scheduled (likely black frames), children that never become visible, zero-duration or fully transparent nodes, assets that failed to load, and full-frame shots on screen for less than minVisibleSeconds between two others (a flash, often a B-roll edge just after a talking-head cut) — plus subtree stats (node count by kind, nesting depth, played duration, what the visible-stretch pass could not judge). Times in issue ranges are seconds relative to the node's start — for a scene whose workarea starts at 0, the same clock capture uses. Structural only: a scheduled clip can still render black (dark footage, content smaller than the canvas), so confirm suspicious spans visually with capture.",
+    "Check a node's subtree for obvious structural mistakes, without rendering (local analysis, no credits): spans where no visual is scheduled (likely black frames), children that never become visible, zero-duration or fully transparent nodes, assets that failed to load, and full-frame shots on screen for less than minVisibleSeconds between two others (a flash, often a B-roll edge just after a talking-head cut), and elements the code renders more than once (a .map, a component used twice), whose copies the editor refuses to edit by hand — plus subtree stats (node count by kind, nesting depth, played duration, what the visible-stretch pass could not judge). Times in issue ranges are seconds relative to the node's start — for a scene whose workarea starts at 0, the same clock capture uses. Structural only: a scheduled clip can still render black (dark footage, content smaller than the canvas), so confirm suspicious spans visually with capture.",
   input: z.object({
     id: NodeId,
     minVisibleSeconds: z
