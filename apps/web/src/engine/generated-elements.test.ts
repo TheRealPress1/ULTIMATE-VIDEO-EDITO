@@ -7,6 +7,7 @@ import { authoredElement, mount } from '@diffusionstudio/reconciler';
 import { Loop, Source, createRuntimeWorld, getEntityTree } from '@diffusionstudio/runtime';
 import { getDocumentEditor } from './editor';
 import { generatedElements as findGenerated, generatedWarning } from './generated-elements';
+import { setSpellOutHost } from './make-editable';
 import { bundle, el } from './project-fixture';
 
 import type { Mount } from '@diffusionstudio/reconciler';
@@ -87,7 +88,24 @@ describe('the elements a part of the project renders more than once', () => {
     expect(generatedWarning(found[0]!)).toBe('Rendered 3 times from one element in the code (a `.map`), so the editor refuses hand edits to each copy: an edit to one would change them all. Write each copy as its own element with a literal id. The person can also do that with Make clips editable on one of them.');
     // Checked from the row, or from one of its items, it is the same list.
     expect(generatedElements(world!, find('row'))).toEqual(found);
+    expect(generatedElements(world!, find('clip'))).toEqual(found);
+    // A clip of its own beside it has nothing to report.
     expect(generatedElements(world!, find('a'))).toEqual([]);
+  });
+
+  it('says Make clips editable cannot write a list out in a project that reacts to signals, where it refuses at once', () => {
+    open(listed());
+    const host = (reactive: boolean) => ({ reactive: () => reactive, flush: async () => {}, plan: async () => { throw new Error('not planned'); } });
+
+    // The page that mounted it says it does not react: the command can write the list out.
+    setSpellOutHost(world!, host(false));
+    expect(generatedElements(world!, find('scene'))).toEqual([{ source: 'index.tsx:clip', copies: 3, by: 'map' }]);
+
+    setSpellOutHost(world!, host(true));
+    const [found] = generatedElements(world!, find('scene'));
+    expect(found).toMatchObject({ by: 'map', unspellable: expect.stringContaining('reacts to signals') });
+    expect(generatedWarning(found!)).toMatch(/literal id\. Make clips editable can't do it here\. The project reacts to signals/);
+    expect(generatedWarning(found!)).not.toContain('The person can also do that');
   });
 
   it('says why Make clips editable cannot write a list out, when it cannot', () => {
@@ -135,8 +153,9 @@ describe('the elements a part of the project renders more than once', () => {
     // Something in the body it cannot place (a component's elements, say): it is every iteration's element.
     for (const entity of all('shotaccent')) entity.remove(Loop);
     const found = generatedElements(world!, find('scene'));
-    expect(found).toEqual([{ source: 'index.tsx:shot', copies: 3, by: 'loop' }]);
-    expect(generatedWarning(found[0]!)).toBe("Rendered 3 times from one element in the code (a `<For>` the editor can't write out), so the editor refuses hand edits to each copy: an edit to one would change them all. Write each copy as its own element with a literal id.");
+    expect(found).toEqual([{ source: 'index.tsx:shot', copies: 3, by: 'loop', unspellable: expect.any(String) }]);
+    // Not offered for a `<For>`: the agent is not to send the person to it.
+    expect(generatedWarning(found[0]!)).toBe("Rendered 3 times from one element in the code (a `<For>` the editor can't write out), so the editor refuses hand edits to each copy: an edit to one would change them all. Write each copy as its own element with a literal id. Make clips editable can't do it here. It writes out a `.map`, not a `<For>`.");
   });
 
   it('reports nothing in a project that renders each of its elements once', () => {

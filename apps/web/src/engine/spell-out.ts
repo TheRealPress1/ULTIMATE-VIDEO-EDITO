@@ -95,14 +95,16 @@ function gather(world: World, entity: Entity): ListItems | Refused {
 
 /**
  * Whether `entity` is one item of a list the person could have spelled out
- * (see `spellOut`), and if not, why. Reads the canvas only, so it answers at
- * once; whether the project reacts to signals, what the file says now and
- * whether the result would render the same are `spellOut`'s to find out.
+ * (see `spellOut`), and if not, why. Reads the canvas, and with `host` asks
+ * whether the project reacts to signals, so it answers at once; what the file
+ * says now and whether the result would render the same are `spellOut`'s to
+ * find out.
  */
-export function canSpellOut(world: World, entity: Entity): SpellOutCheck {
+export function canSpellOut(world: World, entity: Entity, host?: SpellOutHost): SpellOutCheck {
 	const gathered = gather(world, entity);
 	if (!('stamp' in gathered)) return gathered;
 	if (getDocumentEditor(world).wasDeclined(gathered.stamp)) return refusal('declined');
+	if (host?.reactive()) return refusal('reactive');
 	return { ok: true, file: gathered.file, count: gathered.members.length };
 }
 
@@ -136,9 +138,8 @@ const sameItems = (a: ListItems, b: ListItems): boolean =>
  * leaves the items spelled out, `unsaved` until saving is retried.
  */
 export async function spellOut(world: World, entity: Entity, host: SpellOutHost): Promise<SpellOutCheck> {
-	const early = canSpellOut(world, entity);
+	const early = canSpellOut(world, entity, host);
 	if (!early.ok) return early;
-	if (host.reactive()) return refusal('reactive');
 
 	// What the file owes the canvas goes first: the dry run reads the file, and
 	// the stage is held against what it would make of it.

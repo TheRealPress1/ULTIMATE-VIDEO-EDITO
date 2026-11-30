@@ -7,6 +7,7 @@ import { transcribeLocally } from '@/lib/local-transcription';
 import { flushProjectEdits } from '@/projects/edits';
 import { cloneReframeTree } from './reframe-plan';
 import { getDocumentEditor, isPendingSource } from './editor';
+import { makeEditableRefusal } from './generated-elements';
 import { getEditHistory } from './history';
 import { encodeSceneAudio } from './scene-audio';
 import { editPlayhead } from './timing';
@@ -64,12 +65,20 @@ const signature = (tree: AuthoredTree) => JSON.stringify(cloneReframeTree(tree),
  * Refuses a scene the edit could not replace the layers of: the editor makes
  * no edit to a locked layer, nor to one the project's code renders more than
  * once (see `DocumentEditor.blocked`), so the cut would be inserted and the
- * original left playing beside it, in the file as on the canvas.
+ * original left playing beside it, in the file as on the canvas. Make clips
+ * editable is the way out only where it can write every such layer out (see
+ * `makeEditableRefusal`); elsewhere it would only say no.
  */
 function assertReplaceable(world: World, scene: Entity): void {
 	const editor = getDocumentEditor(world);
-	const reasons = [scene, ...getEntityChildren(world, scene)].map((node) => editor.blocked(node));
-	if (reasons.includes('generated')) throw new Error("This scene's layers come from a list in the project's code (a .map, or a component used more than once), so the transcript edit could not take them out and they would stay beside the cut. Make them editable first (right-click a clip: Make clips editable), or write each clip as its own element, then inspect the transcript again.");
+	const nodes = [scene, ...getEntityChildren(world, scene)];
+	const reasons = nodes.map((node) => editor.blocked(node));
+	const generated = nodes.filter((_node, index) => reasons[index] === 'generated');
+	if (generated.length) {
+		const why = generated.map((node) => makeEditableRefusal(world, node)).find((message) => message !== undefined);
+		if (why === undefined) throw new Error("This scene's layers come from a list in the project's code (a .map), so the transcript edit could not take them out and they would stay beside the cut. Make them editable first (right-click a clip: Make clips editable), or write each clip as its own element, then inspect the transcript again.");
+		throw new Error(`This scene's layers come from a list or a component used more than once in the project's code, so the transcript edit could not take them out and they would stay beside the cut. Make clips editable can't write them out. ${why} Write each clip as its own element with a literal id (the agent can do it), then inspect the transcript again.`);
+	}
 	if (reasons.includes('locked')) throw new Error('A locked track or clip in this scene would stay as it is beside the cut. Unlock it before editing the scene by transcript.');
 }
 
