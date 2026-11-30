@@ -178,3 +178,34 @@ describe("a project's frame rate", () => {
     warn.mockRestore();
   });
 });
+
+describe("setting a project's frame rate", () => {
+  it('writes the rate the way diffusion.frameRate spells it, beside what the file already holds, and says so once written', async () => {
+    mocks.read.mockResolvedValueOnce({ initialized: true, export: { scene: { format: 'mp4' } } });
+    const config = new ProjectConfig(newWorld(), '/project');
+    await config.load();
+    expect(config.frameRateSet()).toBe(false);
+
+    const heard: unknown[] = [];
+    config.onFrameRateSet((rate) => heard.push({ rate, written: mocks.write.mock.calls.length }));
+    await config.setFrameRate({ num: 24000, den: 1001 });
+    expect(mocks.write).toHaveBeenLastCalledWith('/project', { initialized: true, export: { scene: { format: 'mp4' } }, frameRate: '24000/1001' });
+    expect(heard).toEqual([{ rate: { num: 24000, den: 1001 }, written: 1 }]);
+    expect([config.frameRate(), config.frameRateSet()]).toEqual([{ num: 24000, den: 1001 }, true]);
+
+    await config.setFrameRate({ num: 25, den: 1 });
+    expect(mocks.write).toHaveBeenLastCalledWith('/project', expect.objectContaining({ frameRate: 25 }));
+    config.dispose();
+  });
+
+  it('counts a rate the project wrote as set, even one it plays at 30 for', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.read.mockResolvedValueOnce({ frameRate: 'fast' });
+    const config = new ProjectConfig(newWorld(), '/project');
+    await config.load();
+    expect([config.frameRate(), config.frameRateSet()]).toEqual([{ num: 30, den: 1 }, true]);
+    config.dispose();
+    warn.mockRestore();
+  });
+});
+

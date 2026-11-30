@@ -21,6 +21,7 @@ import {
 import { useAssetSelection, useSelection, useTool } from "@/engine/hooks";
 import { InspectorHeader } from "./inspector-header";
 import { BackgroundSettings } from "./background";
+import { TimebaseSettings } from "./timebase";
 import { VariablesSettings } from "./variables";
 import { SceneTemplatePanel } from "./scene-template";
 import { AssetInfoPanel } from "./asset-info";
@@ -120,6 +121,10 @@ export function Inspector() {
 
           <Show when={includesTarget("scene") && !isNested()}>
             <ExportPanel selection={nodes()} />
+          </Show>
+
+          <Show when={includesTarget("stage")}>
+            <TimebaseSettings />
           </Show>
 
           <Show when={includesTarget("stage")}>

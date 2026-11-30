@@ -1,0 +1,217 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+// The project's timebase, as the user sets it: which rates the control
+// offers, what a change would do to the clips already cut (each time stays
+// the second it is and lands on the nearest frame of the new rate, so a clip
+// shorter than a frame there would vanish), and the rate a new project takes
+// from the first video put on it. The setting itself is the config's
+// (project-config.ts), and the stage is put up again at it (editor.tsx).
+
+import {
+	AdjustmentLayer, Audio, Caption, Computed, Geometry, Group, Host, Name, PlaybackRate,
+	STANDARD_FRAME_RATES, findGeometryAsset, frameRateLabel, frameRateOf, frameRateValue,
+	getSceneAncestor, isScene, parseFrameRate, sameFrameRate,
+} from '@diffusionstudio/runtime';
+import { parseTime } from '@diffusionstudio/jsx';
+
+import type { Asset, VideoAsset } from '@diffusionstudio/assets';
+import type { Rational } from '@diffusionstudio/runtime';
+import type { Time } from '@diffusionstudio/jsx';
+import type { Entity, World } from 'koota';
+
+/**
+ * The rates the Timebase control offers: the eight an editor works at, and
+ * the project's own when it is another (a 48 fps project, or one a 12.5 fps
+ * clip set), so the control can show what the project is at.
+ */
+export function timebaseOptions(current: Rational): Rational[] {
+	return STANDARD_FRAME_RATES.some((rate) => sameFrameRate(rate, current)) ? [...STANDARD_FRAME_RATES] : [...STANDARD_FRAME_RATES, current];
+}
+
+/** A rate as the control names it: `23.976 fps`. */
+export function timebaseLabel(rate: Rational): string {
+	return `${frameRateLabel(rate)} fps`;
+}
+
+/**
+ * The project's clips: every shape, text, media, group and sequence under a
+ * scene, the rows a timeline shows. A scene is not one, and neither are the
+ * paints, keyframes and markers that belong to them.
+ */
+export function projectClips(world: World): Entity[] {
+	const clips: Entity[] = [];
+	for (const entity of world.query(Host)) {
+		if (isScene(entity) || getSceneAncestor(entity) === null) continue;
+		if (entity.has(Geometry) || entity.has(Group) || entity.has(AdjustmentLayer) || entity.has(Audio) || entity.has(Caption)) clips.push(entity);
+	}
+	return clips;
+}
+
+/** A time the element authors, in seconds at `fps` (a frame count, "12f", counts at the rate it is read at). */
+function authoredSeconds(entity: Entity, name: 'start' | 'end' | 'sourceIn' | 'sourceOut', fps: number): number | undefined {
+	const value = entity.get(Host)?.props[name];
+	return typeof value === 'number' || typeof value === 'string' ? parseTime(value as Time | string, fps) : undefined;
+}
+
+/**
+ * How many frames `clip` spans at `rate`, from the times it authors: the
+ * document turns each second into the nearest frame of the rate as it sets
+ * the prop, so a clip from `start` to `end` lasts `round(end x rate) -
+ * round(start x rate)` frames wherever its parent puts it, and a source window
+ * caps that the same way. A clip that authors neither keeps the length its
+ * media or children give it, which a rate does not shorten by a frame;
+ * undefined then.
+ */
+export function clipFramesAt(clip: Entity, rate: Rational): number | undefined {
+	const fps = frameRateValue(rate);
+	const frame = (seconds: number) => Math.round((seconds * rate.num) / rate.den);
+	const playbackRate = clip.get(PlaybackRate)?.value || 1;
+
+	const start = authoredSeconds(clip, 'start', fps) ?? 0;
+	const end = authoredSeconds(clip, 'end', fps);
+	const sourceIn = authoredSeconds(clip, 'sourceIn', fps) ?? 0;
+	const sourceOut = authoredSeconds(clip, 'sourceOut', fps);
+
+	const spans: number[] = [];
+	if (end !== undefined) spans.push(frame(end) - frame(start));
+	if (sourceOut !== undefined) spans.push(Math.round((frame(sourceOut) - frame(sourceIn)) / playbackRate));
+	return spans.length ? Math.max(0, Math.min(...spans)) : undefined;
+}
+
+export type TimebasePlan = {
+	/** The project's clips: with any, the change asks first. */
+	clips: number;
+	/** Clips a frame or more long now that would be none at the new rate. */
+	collapsing: Entity[];
+};
+
+/**
+ * What putting the project at `rate` would do. Each time is the second it
+ * is, and lands on the nearest frame of the new rate, so nothing moves by
+ * more than half a frame; but a clip shorter than a frame there could land
+ * its in and out on the same one and vanish, and the change is not made
+ * while one would.
+ */
+export function planTimebaseChange(world: World, rate: Rational): TimebasePlan {
+	const clips = projectClips(world);
+	if (sameFrameRate(rate, frameRateOf(world))) return { clips: clips.length, collapsing: [] };
+
+	const collapsing = clips.filter((clip) => {
+		const now = clip.get(Computed)?.duration ?? 0;
+		const then = clipFramesAt(clip, rate);
+		return now >= 1 && then !== undefined && then < 1;
+	});
+	return { clips: clips.length, collapsing };
+}
+
+/**
+ * What picking `rate` in the Timebase control leads to: nothing when it is
+ * the project's already; straight to it when nothing is cut yet; a question
+ * first when clips will snap to the new frames; and a refusal, naming them,
+ * when a clip would vanish.
+ */
+export type TimebaseStep =
+	| { kind: 'none' }
+	| { kind: 'apply' }
+	| { kind: 'confirm'; clips: number }
+	| { kind: 'refuse'; collapsing: Entity[] };
+
+export function timebaseStep(world: World, rate: Rational): TimebaseStep {
+	if (sameFrameRate(rate, frameRateOf(world))) return { kind: 'none' };
+	const plan = planTimebaseChange(world, rate);
+	if (plan.collapsing.length) return { kind: 'refuse', collapsing: plan.collapsing };
+	return plan.clips ? { kind: 'confirm', clips: plan.clips } : { kind: 'apply' };
+}
+
+/** What a clip is called in a message: its name, else what it is. */
+export function clipName(clip: Entity): string {
+	return clip.get(Name)?.value || clip.get(Host)?.tag || 'Clip';
+}
+
+/** Up to three names and how many more: `Flash, Title and 2 more`. */
+export function listClipNames(clips: readonly Entity[]): string {
+	const names = clips.slice(0, 3).map(clipName);
+	const more = clips.length - names.length;
+	if (more > 0) return `${names.join(', ')} and ${more} more`;
+	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+}
+
+/** How far a video's rate may sit from a standard one and still be taken for it: 0.1%. */
+const ADOPT_TOLERANCE = 1e-3;
+
+/** The standard rate nearest `value`, when it is within 0.1% of it. */
+export function nearestStandardRate(value: number): Rational | undefined {
+	let nearest: Rational | undefined;
+	let distance = Infinity;
+	for (const rate of STANDARD_FRAME_RATES) {
+		const standard = frameRateValue(rate);
+		const off = Math.abs(value - standard) / standard;
+		if (off < distance) [nearest, distance] = [rate, off];
+	}
+	return distance <= ADOPT_TOLERANCE ? nearest : undefined;
+}
+
+/**
+ * The timeline rate a video asks for: the standard rate its frames are timed
+ * at (within 0.1%), else the exact fraction its container times them at
+ * (a 48 or 12.5 fps clip). A clip probed before the fraction was recorded has
+ * only its averaged rate, which says a standard rate or nothing: an average
+ * is no grid to cut on.
+ */
+export function adoptionRateOf(asset: Asset): Rational | undefined {
+	if (asset.type !== 'VIDEO') return undefined;
+	const exact = parseFrameRate((asset as VideoAsset).frameRateFraction);
+	return nearestStandardRate(exact ? frameRateValue(exact) : asset.frameRate) ?? exact;
+}
+
+export type Adoption = { rate: Rational; clip: Entity; name: string };
+
+/**
+ * The first video on the stage that asks for a rate other than `current`:
+ * the earliest by its start, as the one a cut begins with. Undefined when no
+ * video asks for one.
+ */
+export function videoAdoption(world: World, clips: readonly Entity[], current: Rational): Adoption | undefined {
+	const videos = clips
+		.map((clip) => ({ clip, asset: findGeometryAsset(world, clip) }))
+		.filter((entry): entry is { clip: Entity; asset: Asset } => entry.asset?.type === 'VIDEO')
+		.sort((a, b) => (a.clip.get(Computed)?.start ?? 0) - (b.clip.get(Computed)?.start ?? 0));
+	const first = videos[0];
+	const rate = first && adoptionRateOf(first.asset);
+	if (!first || !rate || sameFrameRate(rate, current)) return undefined;
+	return { rate, clip: first.clip, name: clipName(first.clip) };
+}
+
+/**
+ * Sets a new project's rate from the first video put on it, once. Armed when
+ * a project goes up with no clips and no rate of its own; the first time the
+ * stage then has clips, the first video among them (if any) says the rate,
+ * and it disarms, as it does once the project names a rate: anything already
+ * cut is the user's to retime, with the Timebase control.
+ */
+export class FrameRateAdoption {
+	private armed = false;
+
+	public constructor(private readonly project: { rateSet(): boolean; adopt(adoption: Adoption): void }) {}
+
+	/** A new mount of the project: armed when it has nothing on it and names no rate. */
+	public mounted(world: World): void {
+		this.armed = !this.project.rateSet() && projectClips(world).length === 0;
+	}
+
+	/** The stage changed: by a hand edit, or a file edit applied in place. */
+	public changed(world: World): void {
+		if (!this.armed) return;
+		if (this.project.rateSet()) {
+			this.armed = false;
+			return;
+		}
+		const clips = projectClips(world);
+		if (!clips.length) return;
+		this.armed = false;
+		const adoption = videoAdoption(world, clips, frameRateOf(world));
+		if (adoption) this.project.adopt(adoption);
+	}
+}

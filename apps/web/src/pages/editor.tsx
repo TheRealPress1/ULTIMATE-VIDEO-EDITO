@@ -15,7 +15,7 @@ import { Footage } from "@/components/sidebar-left/footage";
 import { MediaBrowser } from "@/components/sidebar-left/media-browser";
 import { Icon } from "@/components/ui/icon";
 import { useExport } from "@/context/export";
-import { assetSystem, getActiveEntity, transformSystem } from "@diffusionstudio/runtime";
+import { assetSystem, frameRateLabel, getActiveEntity, transformSystem } from "@diffusionstudio/runtime";
 import { beginEditorLoad } from '@/dapi/session';
 import { Timeline, Layers } from "@/components/timeline";
 import { TimelineTools } from '@/components/timeline/timeline-tools';
@@ -37,6 +37,7 @@ import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
 import { frameRateChanges, mountAtFrameRate } from '@/engine/project-frame-rate';
+import { FrameRateAdoption } from '@/engine/timebase';
 import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
 import { isCacheFile } from '@diffusionstudio/assets';
@@ -75,6 +76,12 @@ export function EditorPage() {
     if (projectTab() === "media") setMediaOpened(true);
   });
   onMount(() => setSidebarTab("chat"));
+
+  // The Timebase control is the inspector's with nothing selected.
+  const showTimebase = () => {
+    getDocumentEditor(world).clearSelection();
+    setInspectorOpen(true);
+  };
 
   const handleExport = () => {
     const scene = getActiveEntity(world);
@@ -157,6 +164,25 @@ export function EditorPage() {
     const library = attachLibrary(world, dir);
     // The project's own settings (package.json `diffusion`), next to the scene.
     const config = attachProjectConfig(world, dir, false);
+    // A new project takes its rate from the first video put on it, checked
+    // once a gesture is done: a drop of several clips is one change.
+    const adoption = new FrameRateAdoption({
+      rateSet: () => config.frameRateSet(),
+      adopt: ({ rate, name }) => void config.setFrameRate(rate).then(
+        () => toast(`Timeline set to ${frameRateLabel(rate)} fps to match ${name}`, { action: { label: 'Change', onClick: showTimebase } }),
+        (error: Error) => console.error('[projects] could not set the frame rate:', error)),
+    });
+    let adoptionQueued = false;
+    const checkAdoption = (): void => {
+      if (adoptionQueued) return;
+      adoptionQueued = true;
+      queueMicrotask(() => {
+        adoptionQueued = false;
+        if (!disposed) adoption.changed(world);
+      });
+    };
+    // The app writes the rate without the watcher hearing: the stage goes up again at it here.
+    const stopRetiming = config.onFrameRateSet(() => load());
 
     const unmount = (): void => {
       // Before the entities go: what the editor changed is still owed to the
@@ -187,6 +213,7 @@ export function EditorPage() {
         const outcome = applyExternalEdit(world, mounted, code);
         if (outcome.applied) {
           mountedCode = code;
+          checkAdoption();
           console.debug(`[projects] updated the project in place (${outcome.changes} changes${outcome.undoable ? '' : ', not a step in the history'})`);
           return;
         }
@@ -199,11 +226,15 @@ export function EditorPage() {
       mountedCode = code;
       // The `@inspect` variables this mount declared, for the inspector.
       setInspectEntries(world, mounted.inspect);
+      adoption.mounted(world);
       // The rendered scene knows which element every entity came from, so
       // from here on an edit in the editor can find its way back.
       writer = createEditWriter(dir, world);
       const editor = getDocumentEditor(world);
-      const stopWriting = editor.onWrite((edit) => writer?.push(edit));
+      const stopWriting = editor.onWrite((edit) => {
+        writer?.push(edit);
+        checkAdoption();
+      });
       const stopRefusing = editor.onRefuse((reason) => {
         const now = Date.now();
         if (now - lastRefusal[reason] < 3000) return;
@@ -318,6 +349,7 @@ export function EditorPage() {
       captureProjectCover(dir, engine.snapshot());
       refreshProject(dir);
       unwatch();
+      stopRetiming();
       unmount();
       config.dispose();
       void library.dispose().catch((error) => console.error('Media library changes remain unsaved:', error));

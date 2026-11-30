@@ -21,10 +21,13 @@
 //
 // `initialized` says the stage has had something on it at least once: until
 // then the project is new, and the canvas offers to make its first scene.
-// `frameRate` is the whole project's (see project-frame-rate.ts).
+// `frameRate` is the whole project's (see project-frame-rate.ts): absent
+// until the user picks one or the first video sets it, and a project without
+// one plays at 30.
 
 import { createSignal } from 'solid-js';
 import { Source } from '@diffusionstudio/runtime';
+import { frameRateSetting } from '@diffusionstudio/runtime/frame-rate';
 import { parseSource } from '@diffusionstudio/jsx';
 import { useTrait, useWorld } from '@diffusionstudio/koota-solid';
 
@@ -160,6 +163,8 @@ export class ProjectConfig {
 	private readonly frameRateSignal = createSignal<Rational>(parseProjectFrameRate(undefined), {
 		equals: (a, b) => a.num === b.num && a.den === b.den,
 	});
+	private readonly frameRateSetSignal = createSignal(false);
+	private readonly frameRateListeners = new Set<(rate: Rational) => void>();
 	private readonly writer: DurableProjectValue<Record<string, unknown> | null>;
 	private revision = 0;
 	private loadGeneration = 0;
@@ -195,12 +200,43 @@ export class ProjectConfig {
 		this.exports[1](parseExports(this.raw.export));
 		this.initializedSignal[1](this.raw.initialized === true);
 		this.frameRateSignal[1](parseProjectFrameRate(this.raw.frameRate));
+		this.frameRateSetSignal[1](this.raw.frameRate !== undefined);
 		this.loadedSignal[1](true);
 	}
 
 	/** The project's frame rate, 30 until it sets one. Reactive. */
 	public frameRate(): Rational {
 		return this.frameRateSignal[0]();
+	}
+
+	/**
+	 * Whether the project names a frame rate at all, even one that is not a
+	 * rate and plays at 30: what it wrote is the user's, and the first video
+	 * added only sets the rate of a project that has said nothing. Reactive.
+	 */
+	public frameRateSet(): boolean {
+		return this.frameRateSetSignal[0]();
+	}
+
+	/**
+	 * Sets the project's frame rate: here now, in the file after. The file's
+	 * times stay the seconds they are, so the stage has to be put up again at
+	 * the new rate; whoever shows it hears through `onFrameRateSet` once the
+	 * file holds the rate. The app's own config writes do not reach the
+	 * project's watcher.
+	 */
+	public async setFrameRate(rate: Rational): Promise<void> {
+		await this.ensureReadable();
+		this.frameRateSignal[1](rate);
+		this.frameRateSetSignal[1](true);
+		await this.save({ ...this.raw, frameRate: frameRateSetting(rate) });
+		for (const listener of [...this.frameRateListeners]) listener(rate);
+	}
+
+	/** Calls `listener` after each `setFrameRate` has written the file. Returns the unsubscribe. */
+	public onFrameRateSet(listener: (rate: Rational) => void): () => void {
+		this.frameRateListeners.add(listener);
+		return () => this.frameRateListeners.delete(listener);
 	}
 
 	/** Whether the config has been read. Reactive. */
