@@ -256,4 +256,28 @@ describe('a <For> with a .map in it, or in one', () => {
     expect(refusals).toEqual(['generated']);
     expect(clips().every((clip) => clip.get(Loop)?.value === LOOP)).toBe(true);
   });
+
+  it('is spelled out where it is when the .map around it rendered one item, and refused when it rendered more', () => {
+    const LOOP = 'index.tsx:3#0123456789abcdef';
+    const NESTED = 'index.tsx:2!nested';
+    const lane = () => el('Group', 'lane', { __map: NESTED }, SHOTS.map((shot) => el('Video', 'clip', { ...shot, __loop: LOOP, __map: NESTED })));
+    const inLane = (): Entity[] => getEntityChildren(world, find('lane'));
+    reopen(scene([el('Sequence', 'row', {}, [lane()])]));
+
+    editor().editProperty(inLane()[1]!, 'end', 6);
+
+    expect(refusals).toEqual([]);
+    expect(edits.map((edit) => edit.kind)).toEqual(['unroll', 'prop']);
+    expect(edits[0]).toMatchObject({ kind: 'unroll', source: 'index.tsx:clip', loop: LOOP, once: true });
+    expect(edits[1]).toMatchObject({ kind: 'prop', name: 'end', value: 6, previous: 7 });
+
+    // Two lanes: the file's one loop is both of theirs.
+    reopen(scene([el('Sequence', 'row', {}, [lane(), lane()])]));
+
+    editor().editProperty(inLane()[1]!, 'end', 6);
+
+    expect(edits).toEqual([]);
+    expect(refusals).toEqual(['generated']);
+    expect(inLane().every((clip) => clip.get(Loop)?.value === LOOP)).toBe(true);
+  });
 });

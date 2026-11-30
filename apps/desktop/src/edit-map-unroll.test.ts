@@ -22,7 +22,7 @@ import { WriteLineage, digestOf, fileDigest, formatLoop } from "./loop-stamp";
 import { sourcePlugin } from "./source";
 
 import type { MapDecline } from "@diffusionstudio/jsx";
-import type { SourceEdit, SourceIteration, WriteResult } from "./edit";
+import type { SourceIteration, SourceUnroll, WriteResult } from "./edit";
 
 const FILE = "index.tsx";
 
@@ -88,7 +88,7 @@ const compiledStamps = async (text: string): Promise<Record<string, string>> => 
 };
 
 /** The unroll a canvas compiled from `compiled` asks for. The stamp has a digest even where the compile would have declined, as a canvas that asked anyway would send. */
-const unroll = (compiled: string, iterations: SourceIteration[] = rendered(), source = `${FILE}:clip`): SourceEdit =>
+const unroll = (compiled: string, iterations: SourceIteration[] = rendered(), source = `${FILE}:clip`): SourceUnroll =>
   ({ kind: "unroll", source, loop: formatLoop(FILE, 3, fileDigest(compiled)), iterations });
 
 let dir: string;
@@ -369,6 +369,34 @@ export default () => <scene id="scene"><sequence id="row">{clips}</sequence></sc
 
     expect(result).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "unsupported" } });
     expect(await read()).toBe(text);
+  });
+
+  it("declines a <For> in a <For>, even in a .map the canvas saw render once", async () => {
+    const list = `{[[SHOTS]].map((rows) => <group id="lane"><For each={rows}>{(row) => <group id="row"><For each={row}>{(shot) => <video id="clip" src={shot.src} />}</For></group>}</For></group>)}`;
+    const text = project(list, `import { For } from "solid-js";\n${SHOTS}`);
+    await write(text);
+
+    const result = await applyEdits({ dir, strict: true }, [{ ...unroll(text, rendered((index) => ({ src: SHOT_PROPS[index]!.src }))), once: true }]);
+
+    expect(result).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "unsupported" } });
+    expect(await read()).toBe(text);
+  });
+});
+
+describe("a <For> in a .map the canvas saw render once", () => {
+  it("is spelled out where it is, in the list's callback, which goes on reading its own item", async () => {
+    const list = `{[{ x: 40, shots: SHOTS }].map((lane) => <group id="lane" x={lane.x}><For each={lane.shots}>{(shot) => <video id="clip" x={lane.x} src={shot.src} />}</For></group>)}`;
+    const text = project(list, `import { For } from "solid-js";\n${SHOTS}`);
+    await write(text);
+
+    const result = await applyEdits({ dir, strict: true }, [{ ...unroll(text, rendered((index) => ({ x: 40, src: SHOT_PROPS[index]!.src }))), once: true }]);
+
+    expect(result.unrolled).toEqual([`${FILE}:clip`]);
+    expect(await read()).toBe(project([
+      `{[{ x: 40, shots: SHOTS }].map((lane) => <group id="lane" x={lane.x}><video id="clip" x={lane.x} src="a.mp4" />`,
+      `<video id="clip-2" x={lane.x} src="b.mp4" />`,
+      `<video id="clip-3" x={lane.x} src="c.mp4" /></group>)}`,
+    ].join("\n        "), `import { For } from "solid-js";\n${SHOTS}`));
   });
 });
 

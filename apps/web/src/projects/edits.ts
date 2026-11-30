@@ -473,7 +473,7 @@ class EditWriter {
 		const heldRemoves = new Set([...this.removes].filter(waits));
 		const edits: SourceEdit[] = [
 			// First: the copies an unroll makes are what the rest is addressed to.
-			...[...this.unrolls.values()].map(({ kind, source, loop, iterations }): SourceEdit => ({ kind, source, loop, iterations })),
+			...[...this.unrolls.values()].map(({ kind, source, loop, iterations, once }): SourceEdit => ({ kind, source, loop, iterations, ...(once ? { once } : {}) })),
 			...ordered
 				.filter((insert) => !heldInserts.has(insert.source))
 				.map(({ kind, source, parent, tag, props, before, text }): SourceEdit => ({

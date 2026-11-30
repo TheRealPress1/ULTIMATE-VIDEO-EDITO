@@ -132,6 +132,13 @@ export interface SourceUnroll {
   source: string;
   loop: string;
   iterations: SourceIteration[];
+  /**
+   * Set for a `<For>` in the callback of a `.map` that the canvas saw render
+   * one item: the file's loop is rendered once, so it is spelled out where it
+   * is, in that callback. Without it, such a loop is rendered once per item of
+   * the list, and declined: one item's would be written for all of them.
+   */
+  once?: boolean;
 }
 
 /**

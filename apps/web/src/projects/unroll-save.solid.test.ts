@@ -189,6 +189,43 @@ describe('an edit to one item of a <For>', () => {
   });
 });
 
+describe('an edit to one item of a <For> in a .map', () => {
+  const lanes = (count: number): string => `const LANES = ${JSON.stringify(Array.from({ length: count }, (_, lane) => ({ y: lane * 100 })))};\n${SHOTS}`;
+  const LANE = `{LANES.map((lane) => <group id="lane" y={lane.y}><For each={SHOTS}>{(shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} />}</For></group>)}`;
+  const inLane = (): Entity[] => getEntityChildren(world, find('lane'));
+
+  it('saves that item, spelled out where the loop is, when the list renders the loop once', async () => {
+    await open(project(LANE, lanes(1)));
+
+    getDocumentEditor(world).editProperty(inLane()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+
+    const written = await source();
+    expect(written).toContain('LANES.map((lane) => <group id="lane" y={lane.y}><video id="clip" src="a.mp4" start={0} end={3} />');
+    expect(written).not.toContain('<For');
+    expect(written).toContain('end={6}');
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(projectSaveState(dir).status).toBe('saved');
+    // The list's stamps aside, which the stage takes from the next compile.
+    const unmapped = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (key, inner: unknown) => (key === 'map' ? undefined : inner)));
+    expect(captureComposition(world)).toEqual(unmapped(recordComposition(await compile(written))));
+  });
+
+  it('is refused, with nothing written, when the list renders the loop more than once', async () => {
+    const text = project(LANE, lanes(2));
+    await open(text);
+    const refusals: string[] = [];
+    getDocumentEditor(world).onRefuse((reason) => refusals.push(reason));
+
+    getDocumentEditor(world).editProperty(inLane()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+
+    expect(refusals).toEqual(['generated']);
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(await source()).toBe(text);
+  });
+});
+
 describe('an edit to one item of a <For> the file cannot spell out', () => {
   it('writes nothing into the loop, saves what else was edited, and leaves nothing to retry', async () => {
     const text = project(COMPUTED);

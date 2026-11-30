@@ -165,6 +165,12 @@ export interface UnrollEdit {
 	 * the loop from the element.
 	 */
 	mapped?: boolean;
+	/**
+	 * Set when the loop is a `<For>` in the callback of a `.map` the canvas saw
+	 * render one item (see `settle`): the loop the file has is this rendering's
+	 * alone, and the writer spells it out where it is.
+	 */
+	once?: boolean;
 }
 
 /**
@@ -412,10 +418,22 @@ export class DocumentEditor {
 	 */
 	private unspellable(entity: Entity): boolean {
 		if (!isLooped(entity)) return false;
-		// A loop with a `.map` in it, or in one: what one rendering of it holds
-		// is one item's of the other list, which the file has once for all.
-		if (entity.has(Mapped)) return true;
 		return this.wasDeclined(entity.get(Loop)!.value) || this.gather(entity) === undefined;
+	}
+
+	/**
+	 * Whether the `.map` stamped `stamp` rendered one item: of the elements
+	 * carrying the stamp, one has none of them around it. Its items share the
+	 * stamp wherever they are, so this counts them in every place the list is
+	 * rendered.
+	 */
+	private rendersOnce(stamp: string): boolean {
+		let items = 0;
+		for (const entity of this.world.query(Mapped)) {
+			if (entity.get(Mapped)!.value !== stamp || getParentEntity(entity)?.get(Mapped)?.value === stamp) continue;
+			if (++items > 1) return false;
+		}
+		return items === 1;
 	}
 
 	/** Whether a write has declined to spell out the loop or `.map` stamped `stamp` since this mount (see `unsettle`). */
@@ -648,7 +666,7 @@ export class DocumentEditor {
 		if (!isLooped(entity)) return;
 		const gathered = this.gather(entity);
 		if (!gathered) return;
-		const { source, loop, roots, stride, iterations } = gathered;
+		const { source, loop, roots, stride, iterations, once } = gathered;
 
 		// Every iteration but the first is named for its own copy from here on.
 		for (let index = 1; index < iterations.length; index++) {
@@ -666,7 +684,7 @@ export class DocumentEditor {
 			for (const member of getEntityTree(this.world, root)) member.remove(Loop);
 		}
 
-		this.emit({ kind: 'unroll', source, loop, iterations });
+		this.emit({ kind: 'unroll', source, loop, iterations, ...(once ? { once } : {}) });
 	}
 
 	/**
@@ -676,7 +694,7 @@ export class DocumentEditor {
 	 * renders, and what each iteration rendered, element by element. Undefined
 	 * when the loop is not one the canvas can spell out.
 	 */
-	private gather(entity: Entity): { source: string; loop: string; roots: Entity[]; stride: number; iterations: LoopIteration[] } | undefined {
+	private gather(entity: Entity): { source: string; loop: string; roots: Entity[]; stride: number; iterations: LoopIteration[]; once: boolean } | undefined {
 		const loop = entity.get(Loop)!.value;
 		const stamped = (candidate: Entity | null): boolean => candidate !== null && candidate.get(Loop)?.value === loop;
 
@@ -685,6 +703,14 @@ export class DocumentEditor {
 		while (stamped(getParentEntity(top))) top = getParentEntity(top)!;
 		const container = getParentEntity(top);
 		if (container === null || isLooped(container)) return undefined;
+
+		// A loop in the callback of a `.map` is rendered once per item of that
+		// list, and the file has it once for all of them: this rendering is the
+		// file's only when the list rendered one item. The elements the loop
+		// renders carry the list's stamp then, as the one it renders into does;
+		// another stamp is a list of the loop's own, or one it was handed.
+		const mapped = container.get(Mapped)?.value;
+		if (mapped !== undefined && !this.rendersOnce(mapped)) return undefined;
 
 		const roots = getEntityChildren(this.world, container).filter(stamped);
 		const source = roots[0]?.get(Source)?.value;
@@ -710,12 +736,13 @@ export class DocumentEditor {
 					// A loop within the loop, or an element the file does not
 					// know, or one the body renders twice: not spellable.
 					if (!memberSource || !stamped(member) || memberSource in iteration) return undefined;
+					if (member.get(Mapped)?.value !== mapped) return undefined;
 					iteration[memberSource] = iterationRecord(authored);
 				}
 			}
 			iterations.push(iteration);
 		}
-		return { source, loop, roots, stride, iterations };
+		return { source, loop, roots, stride, iterations, once: mapped !== undefined };
 	}
 
 	/**

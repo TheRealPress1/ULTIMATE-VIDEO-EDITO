@@ -470,8 +470,12 @@ function bodyShape(node: Node): BodyShape {
   return { kind: "expression", ...holds(node) };
 }
 
-/** A loop as `./spell-shape` reads it; `./source` reads a `.map` the same way with Babel. */
-function loopShape(loop: Loop): LoopShape {
+/**
+ * A loop as `./spell-shape` reads it; `./source` reads a `.map` the same way
+ * with Babel. A `<For>` in a `.map` the canvas saw render `once` is not in a
+ * list that renders it more than once; one in another `<For>` always is.
+ */
+function loopShape(loop: Loop, once = false): LoopShape {
   const holder = loop.kind === "map" ? holderOf(loop.node) : undefined;
   const placed = loop.kind === "for" || (
     holder?.isKind(SyntaxKind.JsxExpression) === true
@@ -482,7 +486,7 @@ function loopShape(loop: Loop): LoopShape {
   return {
     kind: loop.kind,
     placed,
-    nested: loopOf(loop.node) !== undefined,
+    nested: loop.kind === "for" && once ? loop.node.getAncestors().some(isLoopElement) : loopOf(loop.node) !== undefined,
     returns: returned === undefined || returned === "statements" ? returned : bodyShape(returned),
   };
 }
@@ -1257,7 +1261,7 @@ class SourceWriter {
     if (!(lineage ? lineage.descends(absolute(this.context.dir, file), found, digest) : fileDigest(found) === digest)) return "stale";
 
     // The same answer the compile gave the canvas (see `./spell-shape`).
-    if (spellDecline(loopShape(loop))) return "unsupported";
+    if (spellDecline(loopShape(loop, edit.once === true))) return "unsupported";
     const shape = loopBody(loop);
     if (!shape) return "unsupported";
     const bound = boundNames(shape.callback);

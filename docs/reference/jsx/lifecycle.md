@@ -14,7 +14,7 @@ The compiled bundle is remembered with the project, so the next open puts the la
 
 The other direction is the point of the [`id`](./module.md#ids) on every element: a rect dragged on the canvas, a clip trimmed on the timeline, a keyframe moved, a line retyped — each lands as a prop on the element that authored it, written into your file. So the two directions do not fight: hand edits and canvas edits are edits to the same document.
 
-What the editor writes is what it changed. Elements it inserted or moved are written as new JSX; an element rendered inside a `<For>` is unrolled into one element per iteration first, since a single element cannot hold one iteration's value. A `<For>` the editor cannot unroll is left as it is, and the hand edit is not saved: for example one whose callback has statements before its `return`, one with a component or a nested loop in its body, or one in a file that something other than the editor changed since the editor last read it.
+What the editor writes is what it changed. Elements it inserted or moved are written as new JSX; an element rendered inside a `<For>` is unrolled into one element per iteration first, since a single element cannot hold one iteration's value. A `<For>` the editor cannot unroll is left as it is, and the hand edit is not saved: for example one whose callback has statements before its `return`, one with a component or a nested loop in its body, one inside a `.map` that renders it more than once, or one in a file that something other than the editor changed since the editor last read it.
 
 ## `useTicker`
 
