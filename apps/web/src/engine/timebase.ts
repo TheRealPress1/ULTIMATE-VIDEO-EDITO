@@ -10,15 +10,17 @@
 // (project-config.ts), and the stage is put up again at it (editor.tsx).
 
 import {
-	AdjustmentLayer, Audio, Cache, Caption, Computed, Geometry, Group, Host, LoadRequest, Name, PendingSource, PlaybackRate,
+	AdjustmentLayer, Audio, Cache, Caption, Chars, Computed, Geometry, Group, Host, LoadRequest, Name, PendingSource, PlaybackRate,
 	STANDARD_FRAME_RATES, Source, findGeometryAsset, frameRateLabel, frameRateOf, frameRateValue,
-	getParentEntity, getSceneAncestor, isScene, parseFrameRate, sameFrameRate,
+	getParentEntity, getSceneAncestor, isCaption, isScene, isText, parseFrameRate, sameFrameRate,
 } from '@diffusionstudio/runtime';
-import { parseTime } from '@diffusionstudio/jsx';
+import { assetName, basename } from '@diffusionstudio/assets';
+import { parseSource, parseTime } from '@diffusionstudio/jsx';
 
 import { stageSays } from './external-edit';
 import { getEditHistory } from './history';
 import { frameRateChanges } from './project-frame-rate';
+import { getClipFallbackName } from './timeline/style';
 
 import type { Asset, VideoAsset } from '@diffusionstudio/assets';
 import type { Rational } from '@diffusionstudio/runtime';
@@ -163,14 +165,55 @@ export function timebaseStep(world: World, rate: Rational): TimebaseStep {
 	return plan.clips ? { kind: 'confirm', clips: plan.clips, framed: plan.framed } : { kind: 'apply' };
 }
 
-/** What a clip is called in a message: its name, else what it is. */
-export function clipName(clip: Entity): string {
-	return clip.get(Name)?.value || clip.get(Host)?.tag || 'Clip';
+/** The id the element of `clip` was written with (`id="hero"`); undefined for one known only by its place in the file. */
+function clipId(clip: Entity): string | undefined {
+	const locator = parseSource(clip.get(Source)?.value ?? '')?.locator;
+	return typeof locator === 'string' ? locator : undefined;
 }
 
-/** Up to three names and how many more: `Flash, Title and 2 more`. */
-export function listClipNames(clips: readonly Entity[]): string {
-	const names = clips.slice(0, 3).map(clipName);
+/** The file a clip shows, by name: its media's, or a fill's (a `<rect>` showing a `<videoPaint>`), found or still being found. */
+function mediaFileName(world: World, clip: Entity): string | undefined {
+	const asset = findGeometryAsset(world, clip);
+	if (asset) return assetName(asset);
+	for (const entity of [clip, ...(clip.get(Cache)?.fills ?? [])]) {
+		const src = entity.get(Host)?.props.src;
+		if (typeof src === 'string' && basename(src)) return basename(src);
+	}
+	return undefined;
+}
+
+/** A title's words, cut short, for a text clip that has no name. */
+const MAX_TEXT_NAME = 32;
+
+/**
+ * What a clip is called in a message, by what tells it apart for a person:
+ * its name, else the file it shows, else a title's words, else its id. Most
+ * clips are never named, and what they are ("video") is what the message is
+ * about already, so naming them by it says nothing.
+ */
+export function clipName(world: World, clip: Entity): string {
+	const name = clip.get(Name)?.value;
+	if (name) return name;
+	const file = mediaFileName(world, clip);
+	if (file) return file;
+	// A caption's text is the word it is on, which changes as it plays.
+	const text = isText(clip) && !isCaption(clip) ? clip.get(Chars)?.value.trim() : undefined;
+	if (text) return `“${text.length > MAX_TEXT_NAME ? `${text.slice(0, MAX_TEXT_NAME - 1).trimEnd()}…` : text}”`;
+	return clipId(clip) ?? getClipFallbackName(world, clip);
+}
+
+/**
+ * Up to three names and how many more: `Flash, Title and 2 more`. Pieces of
+ * one file read the same, as a razor's do, so those also say their ids.
+ */
+export function listClipNames(world: World, clips: readonly Entity[]): string {
+	const shown = clips.slice(0, 3);
+	const plain = shown.map((clip) => clipName(world, clip));
+	const names = plain.map((name, index) => {
+		const id = clipId(shown[index]!);
+		const repeated = plain.indexOf(name) !== plain.lastIndexOf(name);
+		return repeated && id && id !== name ? `${name} (${id})` : name;
+	});
 	const more = clips.length - names.length;
 	if (more > 0) return `${names.join(', ')} and ${more} more`;
 	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
@@ -181,11 +224,11 @@ export function listClipNames(clips: readonly Entity[]): string {
  * seconds keeps its place, and the clips timed in frames are named, since
  * they keep their count instead and so move.
  */
-export function timebaseChangeNote(framed: readonly Entity[]): string {
+export function timebaseChangeNote(world: World, framed: readonly Entity[]): string {
 	const seconds = 'Cuts snap to the nearest frame at the new rate. Times written in seconds keep their place, so changing back puts them where they were.';
 	if (!framed.length) return seconds;
 	const one = framed.length === 1;
-	return `${seconds} ${listClipNames(framed)} ${one ? 'is' : 'are'} timed in frames ("45f"), which keep their count rather than their place, so ${one ? 'it moves' : 'they move'} with the rate.`;
+	return `${seconds} ${listClipNames(world, framed)} ${one ? 'is' : 'are'} timed in frames ("45f"), which keep their count rather than their place, so ${one ? 'it moves' : 'they move'} with the rate.`;
 }
 
 /** How far a video's rate may sit from a standard one and still be taken for it: 0.1%. */
@@ -231,7 +274,7 @@ export function videoAdoption(world: World, clips: readonly Entity[], current: R
 	const first = videos[0];
 	const rate = first && adoptionRateOf(first.asset);
 	if (!first || !rate || sameFrameRate(rate, current)) return undefined;
-	return { rate, clip: first.clip, name: clipName(first.clip) };
+	return { rate, clip: first.clip, name: clipName(world, first.clip) };
 }
 
 /**

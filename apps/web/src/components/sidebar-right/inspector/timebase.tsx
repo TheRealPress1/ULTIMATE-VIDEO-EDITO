@@ -103,7 +103,7 @@ export function TimebaseSettings() {
               <>
                 <AlertDialogHeader>
                   <AlertDialogTitle>Change the timebase to {pending() ? timebaseLabel(pending()!.rate) : ""}?</AlertDialogTitle>
-                  <AlertDialogDescription>{timebaseChangeNote(framed())}</AlertDialogDescription>
+                  <AlertDialogDescription>{timebaseChangeNote(world, framed())}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <Button variant="secondary" onClick={() => dialog.close()}>Cancel</Button>
@@ -117,7 +117,7 @@ export function TimebaseSettings() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Some clips are shorter than a frame at {pending() ? timebaseLabel(pending()!.rate) : ""}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {listClipNames(collapsing())} would start and end on the same frame and disappear. Lengthen {collapsing().length > 1 ? "them" : "it"}, or pick a higher rate.
+                    {listClipNames(world, collapsing())} would start and end on the same frame and disappear. Lengthen {collapsing().length > 1 ? "them" : "it"}, or pick a higher rate.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

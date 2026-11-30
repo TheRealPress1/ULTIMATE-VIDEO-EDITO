@@ -110,9 +110,40 @@ describe('the Timebase control', () => {
   it('names the clips that would vanish, a few and how many more', () => {
     const world = open(cut(), rate(30), footage);
     const named = (...ids: string[]) => ids.map((id) => find(world, id));
-    expect(listClipNames(named('flash'))).toBe('Flash');
-    expect(listClipNames(named('flash', 'blip'))).toBe('Flash and Blip');
-    expect(listClipNames(named('flash', 'blip', 'counted', 'window', 'title'))).toBe('Flash, Blip, Counted and 2 more');
+    expect(listClipNames(world, named('flash'))).toBe('Flash');
+    expect(listClipNames(world, named('flash', 'blip'))).toBe('Flash and Blip');
+    expect(listClipNames(world, named('flash', 'blip', 'counted', 'window', 'title'))).toBe('Flash, Blip, Counted and 2 more');
+  });
+
+  it('calls an unnamed clip by the file it shows, a title by its words, and anything else by its id, never by its tag', () => {
+    const world = open(scene([
+      el('Video', 'interview', { src: 'a-roll/interview.mp4', start: '10f', end: 4 }),
+      el('Video', 'k3f9x1', { src: 'b-roll/drone.mp4', start: 4, end: '200f' }),
+      el('Rect', 'plate', { width: 10, height: 10, end: 4 }, [el('VideoPaint', 'paint', { src: '/footage/plate.mov' })]),
+      el('Text', 'title', { start: '3f', end: 2 }, [], 'Welcome to the very first episode of the show'),
+      el('Rect', 'wipe', { width: 10, height: 10, start: '5f', end: 2 }),
+    ]), rate(30), [video('a-roll/interview.mp4', 30, '30/1')]);
+    const name = (id: string) => clipName(world, find(world, id));
+
+    // Found in the library, and still being found: its file either way.
+    expect(name('interview')).toBe('interview.mp4');
+    expect(name('k3f9x1')).toBe('drone.mp4');
+    expect(name('plate')).toBe('plate.mov');
+    expect(name('title')).toBe('“Welcome to the very first episo…”');
+    expect(name('wipe')).toBe('wipe');
+
+    const note = timebaseChangeNote(world, clipsTimedInFrames(world));
+    expect(note).toContain(' interview.mp4, drone.mp4, “Welcome to the very first episo…” and 1 more are timed in frames');
+    expect(note).not.toMatch(/\bvideo\b/);
+  });
+
+  it('tells pieces of one file apart by their ids', () => {
+    const world = open(scene([
+      el('Video', 'a1', { src: 'interview.mp4', start: 0, end: '40f' }),
+      el('Video', 'a2', { src: 'interview.mp4', start: '40f', end: 3, sourceIn: 2 }),
+      el('Video', 'b', { src: 'drone.mp4', start: 3, end: '120f' }),
+    ]), rate(30), [video('interview.mp4', 30, '30/1'), video('drone.mp4', 30, '30/1')]);
+    expect(listClipNames(world, clipsTimedInFrames(world))).toBe('interview.mp4 (a1), interview.mp4 (a2) and drone.mp4');
   });
 });
 
@@ -174,14 +205,14 @@ describe('a change of timebase', () => {
       el('Video', 'dissolved', { name: 'Dissolved', src: 'a.mp4', start: 0, end: 4, transition: { type: 'dissolve', duration: '8f' } }),
     ]), rate(30), footage);
     const framed = clipsTimedInFrames(world);
-    expect(framed.map(clipName)).toEqual(['Caption', 'Faded', 'Keyed', 'Inner', 'Dissolved']);
+    expect(framed.map((clip) => clipName(world, clip))).toEqual(['Caption', 'Faded', 'Keyed', 'Inner', 'Dissolved']);
     // "45f" is 1.5 s at 30 and 1.875 s at 24: the caption lasts its 45 frames there.
     expect(clipFramesAt(find(world, 'caption'), rate(24))).toBe(45);
 
     expect(timebaseStep(world, rate(24))).toEqual({ kind: 'confirm', clips: 7, framed });
-    expect(timebaseChangeNote([])).toBe('Cuts snap to the nearest frame at the new rate. Times written in seconds keep their place, so changing back puts them where they were.');
-    expect(timebaseChangeNote(framed.slice(0, 1))).toMatch(/ Caption is timed in frames \("45f"\), which keep their count rather than their place, so it moves with the rate\.$/);
-    expect(timebaseChangeNote(framed)).toMatch(/ Caption, Faded, Keyed and 2 more are timed in frames .* so they move with the rate\.$/);
+    expect(timebaseChangeNote(world, [])).toBe('Cuts snap to the nearest frame at the new rate. Times written in seconds keep their place, so changing back puts them where they were.');
+    expect(timebaseChangeNote(world, framed.slice(0, 1))).toMatch(/ Caption is timed in frames \("45f"\), which keep their count rather than their place, so it moves with the rate\.$/);
+    expect(timebaseChangeNote(world, framed)).toMatch(/ Caption, Faded, Keyed and 2 more are timed in frames .* so they move with the rate\.$/);
   });
 });
 
@@ -225,6 +256,15 @@ describe('the rate a new project takes from its first video', () => {
     drop(world, 'clip.mp4');
     adoption.changed(world);
     expect(state.adopted).toHaveLength(1);
+  });
+
+  it('names an unnamed video by its file, for the toast that says what the timeline was set to match', () => {
+    const world = open(scene([]), rate(30), [video('b-roll/drone.mp4', 24000 / 1001, '24000/1001')]);
+    const { state, adoption } = newProject();
+    adoption.mounted(world);
+    drop(world, 'b-roll/drone.mp4');
+    adoption.changed(world);
+    expect(state.adopted).toEqual([{ rate: NTSC_24, clip: expect.anything(), name: 'drone.mp4' }]);
   });
 
   it('is never taken by a project that names a rate, or had clips when it opened', () => {
@@ -323,7 +363,7 @@ describe('the rate a new project takes from its first video', () => {
     history.reset();
     const { state, adoption } = newProject();
     adoption.mounted(world);
-    const names = () => projectClips(world).map(clipName);
+    const names = () => projectClips(world).map((clip) => clipName(world, clip));
 
     drop(world, 'clip.mp4', 'Interview');
     // The drop is a step once the handler that made it is done.
