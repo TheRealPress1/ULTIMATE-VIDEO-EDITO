@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 import {
   ARRIVAL_RENAME_HOLD_MS,
   byLastOpened,
+  FOLLOW_UP_MS,
   foldText,
+  isFollowUpPress,
   groupProjects,
   isSidebarShortcut,
   matchesQuery,
@@ -145,6 +147,21 @@ describe("readSidebarOpen", () => {
   it("is closed only when stored closed", () => {
     expect(readSidebarOpen(false)).toBe(false);
     for (const value of [true, null, undefined, "false", 0]) expect(readSidebarOpen(value)).toBe(true);
+  });
+});
+
+describe("isFollowUpPress", () => {
+  const first = { x: 50, y: 60, time: 1000 };
+
+  it("is a second press soon after and close by", () => {
+    expect(isFollowUpPress(first, { x: 52, y: 61, time: 1200 })).toBe(true);
+    expect(isFollowUpPress(first, { ...first, time: 1000 + FOLLOW_UP_MS })).toBe(true);
+  });
+
+  it("is not a later press, one elsewhere, or one from before", () => {
+    expect(isFollowUpPress(first, { ...first, time: 1001 + FOLLOW_UP_MS })).toBe(false);
+    expect(isFollowUpPress(first, { x: 80, y: 60, time: 1100 })).toBe(false);
+    expect(isFollowUpPress(first, { ...first, time: 900 })).toBe(false);
   });
 });
 

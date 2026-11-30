@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The projects sidebar on Home and on a project's Canvas: a filter, New
-// project and New folder, the folders (the dashboard's collections) with
+// The projects sidebar on Home and on a project's Canvas: the app's mark
+// (the top bar's while the sidebar is in view) and, on a Canvas, the
+// button that hides it, a filter, the Projects heading with New project
+// and New folder, the folders (the dashboard's collections) with
 // their projects, then the rest. It lists the app's records and reads no
 // project folder, so the app opens without a permission prompt; a folder is
 // looked at only when its project is opened. What it lists and in which
@@ -26,6 +28,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { BrandButton } from "@/components/top-bar/brand";
+import { hostMark } from "@/components/top-bar/brand-host";
 import { Icon } from "@/components/ui/icon";
 import { useCommand } from "@/context/commands";
 import { useReturnHere } from "@/hooks/use-project-route";
@@ -49,7 +53,9 @@ import {
 } from "@/projects";
 
 import {
+  FOLLOW_UP_MS,
   groupProjects,
+  isFollowUpPress,
   isSidebarShortcut,
   projectLabel,
   readCollapsed,
@@ -74,11 +80,46 @@ const [renameOnArrival, setRenameOnArrival] = createSignal<string | null>(null);
 /** A project just made elsewhere (Home's start screen) opens with its name ready to type in the sidebar. */
 export const renameWhenOpened = (dir: string) => setRenameOnArrival(dir);
 
-export const projectsSidebarOpen = sidebarOpen;
-export const toggleProjectsSidebar = () => setSidebarOpen(!sidebarOpen());
-
 const SHORTCUT = ["⌥", "⌘", "S"];
 const SIDEBAR_ID = "cutroom-projects-sidebar";
+
+export const projectsSidebarOpen = sidebarOpen;
+
+/**
+ * Hides or shows the sidebar, from its button, ⌥⌘S or the palette. Its
+ * button is in the sidebar while shown and in the top bar while hidden,
+ * so a focused copy goes away: the focus goes on to the one now shown
+ * rather than to nothing.
+ */
+export function toggleProjectsSidebar() {
+  const active = document.activeElement;
+  const fromButton = active instanceof HTMLElement && active.getAttribute("aria-controls") === SIDEBAR_ID;
+  setSidebarOpen(!sidebarOpen());
+  if (fromButton && active.getClientRects().length === 0) {
+    [...document.querySelectorAll<HTMLElement>(`[aria-controls="${SIDEBAR_ID}"]`)].find((button) => button.getClientRects().length > 0)?.focus();
+  }
+}
+
+const FOLLOW_UP_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"] as const;
+
+/**
+ * Swallows the rest of a double click begun on a button that went away
+ * under the pointer: without it the second press lands on what slid into
+ * its place, and on the canvas a double click adds a note or opens a card.
+ */
+function swallowFollowUp(first: MouseEvent) {
+  const press = { x: first.clientX, y: first.clientY, time: first.timeStamp };
+  const swallow = (event: Event) => {
+    const next = event as MouseEvent;
+    if (!isFollowUpPress(press, { x: next.clientX, y: next.clientY, time: next.timeStamp })) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of FOLLOW_UP_EVENTS) window.addEventListener(type, swallow, true);
+  setTimeout(() => {
+    for (const type of FOLLOW_UP_EVENTS) window.removeEventListener(type, swallow, true);
+  }, FOLLOW_UP_MS);
+}
 
 /** A left panel: its outline, with the part the sidebar takes filled while it is shown. */
 function SidebarPanelIcon(props: { open: boolean }) {
@@ -93,9 +134,19 @@ function SidebarPanelIcon(props: { open: boolean }) {
   );
 }
 
-/** The top bar's button that hides and shows the sidebar on the Canvas page. */
+/**
+ * The button that hides and shows the sidebar on a Canvas: at the sidebar's
+ * head, beside the mark, while it is shown, and in the top bar while it is
+ * hidden, so there is always one in reach.
+ */
 export function ProjectsSidebarToggle() {
   const label = () => (sidebarOpen() ? "Hide projects" : "Show projects");
+  const toggle = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+    const pressed = event.currentTarget;
+    toggleProjectsSidebar();
+    // A press of the mouse (not a key) on a copy that has now gone.
+    if (event.detail > 0 && pressed.getClientRects().length === 0) swallowFollowUp(event);
+  };
   return (
     <button
       type="button"
@@ -104,7 +155,7 @@ export function ProjectsSidebarToggle() {
       aria-expanded={sidebarOpen()}
       aria-controls={SIDEBAR_ID}
       title={`${label()} (${SHORTCUT.join("")})`}
-      onClick={toggleProjectsSidebar}
+      onClick={toggle}
     >
       <SidebarPanelIcon open={sidebarOpen()} />
     </button>
@@ -155,6 +206,10 @@ type ProjectsSidebarProps = {
    * navigates.
    */
   onOpenActive?: (destination: ProjectSurface) => void;
+  /** The editor's project, whose menu the mark at the head opens; without it the mark goes Home. */
+  menuProjectId?: string;
+  /** False while the page it is on is out of view (the Canvas over the editor, closed): the top bar draws the mark then. */
+  inView?: boolean;
 };
 
 export function ProjectsSidebar(props: ProjectsSidebarProps) {
@@ -170,6 +225,15 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   const groups = createMemo(() => groupProjects(projects() ?? [], collections(), { query: query(), collapsed: collapsed() }));
   const hidden = () => props.collapsible === true && !sidebarOpen();
+  // In view, it carries the mark and the top bar leaves it out. Hidden with
+  // its button it keeps it, out of sight: handed back, the mark would push
+  // the bar's start along and slide the button from under the pointer onto
+  // a label whose flyout opens on hover. Over the editor the mark is the
+  // project menu, whose shortcuts work wherever it is mounted.
+  const carries = () => props.inView !== false;
+  createEffect(() => {
+    if (carries()) onCleanup(hostMark());
+  });
 
   // Opened from Home, the editor's "back to the dashboard" returns there; between
   // projects the place the first one was opened from is kept.
@@ -246,6 +310,14 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   return (
     <aside id={SIDEBAR_ID} class="cutroom-projects-sidebar" aria-label="Projects" hidden={hidden()}>
+      <div class="cutroom-projects-head">
+        <Show when={carries()}>
+          <BrandButton projectId={props.menuProjectId} />
+        </Show>
+        <Show when={props.collapsible}>
+          <ProjectsSidebarToggle />
+        </Show>
+      </div>
       <div class="cutroom-projects-filter">
         <Icon name="search" />
         <input
@@ -271,13 +343,12 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
           </button>
         </Show>
       </div>
-      <button type="button" class="cutroom-nav-item cutroom-projects-new" onClick={() => void create()}>
-        <Icon name="plus-add" />
-        <span>New project</span>
-      </button>
       <div class="cutroom-chats-heading cutroom-projects-heading">
         <span>Projects</span>
-        <button type="button" aria-label="New folder" title="New folder" onClick={() => setAddingFolder(true)}>
+        <button type="button" class="cutroom-projects-add" aria-label="New project" title="New project" onClick={() => void create()}>
+          <Icon name="plus-add" class="size-4" />
+        </button>
+        <button type="button" class="cutroom-projects-add-folder" aria-label="New folder" title="New folder" onClick={() => setAddingFolder(true)}>
           <Icon name="navigation.folder" class="size-4" />
         </button>
       </div>

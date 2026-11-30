@@ -5,10 +5,8 @@
 import { Show, type JSX } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 
-import { CutroomMark } from "@/components/cutroom-mark";
-import { ProjectMenu } from "@/components/sidebar-left/project-menu";
-import { isWindowsDesktop } from "@/projects";
-
+import { BrandButton } from "./brand";
+import { markHosted } from "./brand-host";
 import { ChatsList, HomeLinks, ProjectsList } from "./flyouts";
 import { NavFlyout } from "./nav-flyout";
 
@@ -17,17 +15,17 @@ type TopBarProps = {
   projectId?: string;
   /** Right after the navigation: what the page is about (a project's name). */
   children?: JSX.Element;
-  /** In the middle of the bar. */
-  center?: JSX.Element;
-  /** At the right-hand end. */
+  /** At the right-hand end, the workspace tabs last, so they keep their place from page to page. */
   end?: JSX.Element;
 };
 
 /**
  * The bar across the top of every page. The mark and the three labels at its
  * left are the app's navigation: Home, Projects and Chats each open a flyout
- * when the pointer rests on them, so no column is kept for it. What the page
- * itself has to offer follows them, in the middle and at the end.
+ * when the pointer rests on them, so no column is kept for it. Where a
+ * projects sidebar is in view its head carries the mark instead
+ * (brand-host.ts). What the page itself has to offer follows the labels,
+ * and the rest sits at the end.
  */
 export function TopBar(props: TopBarProps) {
   const navigate = useNavigate();
@@ -37,13 +35,8 @@ export function TopBar(props: TopBarProps) {
   return (
     <header class="cutroom-topbar" data-topbar>
       <div class="cutroom-topbar-start">
-        {/* In a project the mark opens the project menu; the Windows title bar carries that menu itself. */}
-        <Show when={props.projectId && !isWindowsDesktop()} fallback={
-          <button type="button" class="cutroom-brand-menu outline-none focus-ring" aria-label="Home" title="Home" onClick={() => navigate("/")}><CutroomMark class="cutroom-brand-mark" /></button>
-        }>
-          <ProjectMenu class="cutroom-brand-menu outline-none focus-ring" label="Menu">
-            <CutroomMark class="cutroom-brand-mark" />
-          </ProjectMenu>
+        <Show when={!markHosted()}>
+          <BrandButton projectId={props.projectId} />
         </Show>
         <nav class="cutroom-topnav" aria-label="Main navigation">
           <NavFlyout label="Home" active={view() === "home" || view() === "settings" || view() === "mcp" || view() === "analytics"} width={232} onSelect={() => navigate("/")}>
@@ -58,7 +51,6 @@ export function TopBar(props: TopBarProps) {
         </nav>
         {props.children}
       </div>
-      <div class="cutroom-topbar-center">{props.center}</div>
       <div class="cutroom-topbar-end">{props.end}</div>
     </header>
   );

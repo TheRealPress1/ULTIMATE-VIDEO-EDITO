@@ -362,7 +362,6 @@ export function EditorPage() {
       <Show when={uiVisible()}>
         <TopBar
           projectId={project.id()}
-          center={<WorkspaceTabs />}
           end={
             <>
               <ProjectSafety />
@@ -372,6 +371,7 @@ export function EditorPage() {
                 <button type="button" aria-label={inspectorOpen() ? "Hide inspector" : "Show inspector"} title={inspectorOpen() ? "Hide inspector" : "Show inspector"} class="cutroom-topnav-item cutroom-topnav-icon" onClick={() => setInspectorOpen((open) => !open)}><Icon name="settings" /></button>
                 <button type="button" class="cutroom-editor-export" disabled={exporting()} onClick={handleExport}>Export</button>
               </Show>
+              <WorkspaceTabs />
             </>
           }
         >

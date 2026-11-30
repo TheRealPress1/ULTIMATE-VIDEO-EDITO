@@ -118,6 +118,20 @@ export function readCollapsed(value: unknown): string[] {
 /** A stored open state: anything but `false` is open, so a damaged value never hides the sidebar. */
 export const readSidebarOpen = (value: unknown): boolean => value !== false;
 
+/** How long after a press, and how near it, another still makes it a double click (macOS's default interval). */
+export const FOLLOW_UP_MS = 500;
+export const FOLLOW_UP_PX = 6;
+
+/**
+ * Whether `next` is the rest of a double click begun with `first`: soon
+ * after it and close to it. The sidebar's button goes away when pressed, so
+ * the second press would otherwise land on whatever slid under the pointer.
+ */
+export function isFollowUpPress(first: { x: number; y: number; time: number }, next: { x: number; y: number; time: number }): boolean {
+  const elapsed = next.time - first.time;
+  return elapsed >= 0 && elapsed <= FOLLOW_UP_MS && Math.hypot(next.x - first.x, next.y - first.y) <= FOLLOW_UP_PX;
+}
+
 /**
  * ⌥⌘S (Ctrl+Alt+S elsewhere), the Show/Hide Sidebar shortcut of macOS apps.
  * Matched by key code, since ⌥ changes the character the key types.
