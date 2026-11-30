@@ -113,7 +113,7 @@ describe('the first edit to one item of a loop', () => {
     expect(edits).toEqual([{ kind: 'prop', source: sources()[2], name: 'end', value: 13, previous: 12 }]);
   });
 
-  it('is taken back by `unsettle` when the write declines: the items go back to the loop, and the next edit asks again', () => {
+  it('is taken back by `unsettle` when the write declines: the items go back to the loop, refused until the file is mounted again', () => {
     editor().editProperty(clips()[1]!, 'end', 6);
     const unroll = edits[0] as UnrollEdit;
 
@@ -121,7 +121,17 @@ describe('the first edit to one item of a loop', () => {
 
     expect(sources()).toEqual(['index.tsx:clip', 'index.tsx:clip', 'index.tsx:clip']);
     for (const clip of clips()) expect(clip.get(Loop)?.value).toBe(LOOP);
+    // The rest of the drag the edit was part of is put back and refused, not declined again at every pause.
     edits = [];
+    getRuntimeDocument(world).setProperty(getRuntimeDocument(world).node(clips()[2]!), 'end', 13);
+    editor().reportEdit(clips()[2]!, 'end', 13, 12);
+    expect(edits).toEqual([]);
+    expect(refusals).toEqual(['generated']);
+    expect(end(clips()[2]!)).toBe(12);
+
+    // A new mount is a new compile of the file, which says whether the loop can be spelled out now.
+    mounted.dispose();
+    mounted = mount(bundle(looped()), world);
     editor().editProperty(clips()[2]!, 'end', 13);
     expect(edits.map((edit) => edit.kind)).toEqual(['unroll', 'prop']);
   });
@@ -164,6 +174,25 @@ describe('an edit to an item of a loop the canvas cannot spell out', () => {
     expect(edits).toEqual([]);
     expect(refusals).toEqual(['generated']);
     expect(end(clip!)).toBe(3);
+  });
+
+  it('is no place to put a copy or a move in front of, which the file could not be told of either', () => {
+    mounted.dispose();
+    world.destroy();
+    open(uneven());
+    const [plain] = getEntityChildren(world, row());
+    const before = getEntityChildren(world, row()).map((child) => child.get(Source)?.value);
+
+    // A cut of the plain clip puts its copy in front of the loop's first item; so does a paste there (of
+    // something copied from elsewhere: back into the row it came from, a copy goes on top of the row).
+    expect(editor().duplicateInPlace(plain!)).toEqual([]);
+    editor().copy(row());
+    expect(editor().paste(row(), clips()[0])).toEqual([]);
+    expect(editor().reparent(plain!, row(), clips()[2])).toBe(false);
+
+    expect(edits).toEqual([]);
+    expect(refusals).toEqual(['generated', 'generated', 'generated']);
+    expect(getEntityChildren(world, row()).map((child) => child.get(Source)?.value)).toEqual(before);
   });
 
   it('is refused for a loop within a loop, whose items are the outer loop\'s too', () => {

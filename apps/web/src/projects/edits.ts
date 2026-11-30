@@ -600,7 +600,7 @@ class EditWriter {
 		this.sent = [];
 		this.forget(gone, editor);
 		if (declined) {
-			if (stale) toast.error('This edit was not saved', { description: 'The list it belongs to changed in the file before the edit could be written, so the file was left as it is.' });
+			if (stale) toast.error('This edit was not saved', { description: 'The file changed before the edit could be written, and the list it belongs to may have changed with it, so the file was left as it is.' });
 			else toast.error("This can't be edited by hand", { description: "The project's code builds it from a list in a way the editor can't write out clip by clip, so the edit was not saved. Ask the agent to change it." });
 			if (editor) this.reload?.();
 		}

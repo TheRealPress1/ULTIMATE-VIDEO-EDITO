@@ -291,6 +291,9 @@ export class DocumentEditor {
 	private readonly refusals = new Set<(reason: Refusal) => void>();
 	private clipboard: Clipboard = { trees: [] };
 	private external = false;
+	// The loops whose unroll a write declined, by the stamp they carry, for the
+	// mount that rendered them (see `unsettle`).
+	private readonly declined = new WeakMap<RuntimeDocument, Set<string>>();
 
 	public constructor(world: World) {
 		this.world = world;
@@ -381,12 +384,25 @@ export class DocumentEditor {
 
 	/**
 	 * Whether `entity` is an iteration of a loop the canvas cannot spell out
-	 * (see `settle`). It is every iteration's element, like a generated one,
+	 * (see `settle`), or one a write has declined to spell out since this mount
+	 * (see `unsettle`). It is every iteration's element, like a generated one,
 	 * and an edit to it could only reach the file as a write into the loop,
 	 * which the file refuses: the save would fail, and fail again at every try.
 	 */
 	private unspellable(entity: Entity): boolean {
-		return isLooped(entity) && this.gather(entity) === undefined;
+		if (!isLooped(entity)) return false;
+		return this.declined.get(this.document)?.has(entity.get(Loop)!.value) === true || this.gather(entity) === undefined;
+	}
+
+	/**
+	 * Whether "in front of `anchor`" is a place the file cannot be told of,
+	 * saying why the way `refuses` does: in front of an element the file has
+	 * once for every rendering (see `blocked`) is in front of all of them, and
+	 * the write would fail at every try. A lock on the anchor is left out: the
+	 * file can name a locked element, so that place is one it can be told of.
+	 */
+	private unplaceable(anchor: Entity | undefined): boolean {
+		return anchor !== undefined && this.refuses(anchor, 'locked');
 	}
 
 	/**
@@ -676,10 +692,19 @@ export class DocumentEditor {
 	/**
 	 * Takes back an unroll the write declined: the entities go back to the
 	 * sources they had and to being the loop's, so that pointing at them stays
-	 * on the canvas and the next edit asks again. Nothing is destroyed — the
-	 * loop still renders them, it just cannot be written to.
+	 * on the canvas. Nothing is destroyed — the loop still renders them, it just
+	 * cannot be written to. Until the file is mounted again, an edit to them is
+	 * refused like one to a generated element, rather than asking again: the
+	 * rest of a drag that was under way would ask, and be declined, at every
+	 * pause in it. A new mount is a new compile, whose stamps say whether the
+	 * loop can be spelled out now.
 	 */
 	public unsettle(edit: UnrollEdit): void {
+		const document = this.document;
+		let declined = this.declined.get(document);
+		if (!declined) this.declined.set(document, (declined = new Set()));
+		declined.add(edit.loop);
+
 		const originals = new Map<string, string>();
 		const members = new Set<string>();
 		for (const iteration of edit.iterations) {
@@ -717,7 +742,7 @@ export class DocumentEditor {
 	 * written under.
 	 */
 	public insertElement(parent: Entity, element: () => unknown, anchor?: Entity): Entity[] {
-		if (!parent.get(Source)?.value || this.refuses(parent)) return [];
+		if (!parent.get(Source)?.value || this.refuses(parent) || this.unplaceable(anchor)) return [];
 		// A child of one iteration's element, not of every iteration's.
 		this.settle(parent);
 		if (anchor) this.settle(anchor);
@@ -1044,7 +1069,7 @@ export class DocumentEditor {
 	 * way would have put it (ordering included).
 	 */
 	public reparent(entity: Entity, parent: Entity, anchor?: Entity): boolean {
-		if (!entity.get(Source)?.value || !parent.get(Source)?.value || this.refuses([entity, parent])) return false;
+		if (!entity.get(Source)?.value || !parent.get(Source)?.value || this.refuses([entity, parent]) || this.unplaceable(anchor)) return false;
 		// Appending where it already is, last, is the one move that changes
 		// nothing. Appending from anywhere else in the same parent is a real
 		// move — it is how a node is sent to the end of its siblings.

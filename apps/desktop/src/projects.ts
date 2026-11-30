@@ -23,6 +23,7 @@ import { mainBridge } from "./main-manager";
 import { MAIN_CHANNELS } from "./main-channels";
 import { applyEdits, editLabel, stampProject } from "./edit";
 import { migrateGenerations } from "./legacy-generations";
+import { WriteLineage } from "./loop-stamp";
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from "./source";
 import type { CompileResult, FsEntry, FsStat, ProjectInfo, SourceEdit, WriteResult } from "./main-channels";
 import type { SourceContext } from "./edit";
@@ -1099,6 +1100,12 @@ async function compileProjectUnlocked(dir: string): Promise<CompileResult> {
 // Write
 
 /**
+ * What the canvas's writes made of the files they wrote, so a later one can
+ * tell them from everyone else's (see `WriteLineage`).
+ */
+const canvasLineage = new WriteLineage();
+
+/**
  * Writes values the editor arrived at back into the JSX that produced them.
  * Deliberately not a compile: the canvas already shows these values, so this
  * is the file catching up with the scene rather than the other way round, and
@@ -1114,7 +1121,7 @@ export async function writeProject(dir: string, edits: SourceEdit[], operationId
         // Protect the starting point even for writes from a newly attached agent.
         await automaticProjectVersion(dir);
         let files: ProjectFileWrite[] = [];
-        const result = await applyEdits({ ...sourceContext(dir), strict: true,
+        const result = await applyEdits({ ...sourceContext(dir), strict: true, lineage: canvasLineage,
           commit: async (plan) => { files = plan; },
         }, edits);
         return { files, result };

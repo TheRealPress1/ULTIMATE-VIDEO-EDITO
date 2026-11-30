@@ -13,7 +13,7 @@
 
 import { COMPOSITION_TAGS, ID_ATTR, INSPECT_TAG, INSPECT_TYPES, LOOP_ATTR, SOURCE_ATTR, formatSource, isCompositionTag, isLoopTag } from "@diffusionstudio/jsx";
 
-import { formatLoop } from "./loop-stamp";
+import { fileDigest, formatLoop } from "./loop-stamp";
 
 import type { NodePath, PluginObj, types as t } from "@babel/core";
 import type { InspectDeclaration, InspectType } from "@diffusionstudio/jsx";
@@ -377,20 +377,15 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
         // Loops are addressed by their position too, since nothing else names
         // them; visited before what they contain, so it is known by then.
         const positions = new WeakMap<t.JSXElement, number>();
-        // And by what they said, which the writer checks before it spells one
-        // out (see `./loop-stamp`). Read off the text being compiled: nothing
-        // has rewritten the tree yet, so every node still has its place in it.
-        const loops = new WeakMap<t.JSXElement, string>();
+        // And by the text they were compiled from, which the writer checks
+        // before it spells one out (see `./loop-stamp`): the text as it was
+        // read, before any plugin has rewritten it.
+        let digest: string | undefined;
         const loopStamp = (loop: t.JSXElement): string | undefined => {
           const position = positions.get(loop);
           if (position === undefined) return undefined;
-          let stamp = loops.get(loop);
-          if (stamp === undefined) {
-            const text = loop.start == null || loop.end == null ? "" : state.file.code.slice(loop.start, loop.end);
-            stamp = formatLoop(file, position, text);
-            loops.set(loop, stamp);
-          }
-          return stamp;
+          digest ??= fileDigest(state.file.code);
+          return formatLoop(file, position, digest);
         };
 
         program.traverse({

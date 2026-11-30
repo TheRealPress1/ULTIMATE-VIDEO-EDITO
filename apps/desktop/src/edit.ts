@@ -7,12 +7,12 @@ import { randomInt } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { IndentationText, Project, SyntaxKind, VariableDeclarationKind } from "ts-morph";
+import { IndentationText, Project, SyntaxKind } from "ts-morph";
 
 import { ID_ATTR, INSPECT_TAG, formatSource, isCompositionTag, isLoopTag, parseSource } from "@diffusionstudio/jsx";
 
 import { writeFileAtomic } from "./atomic";
-import { digestOf, loopDigest } from "./loop-stamp";
+import { digestOf, fileDigest } from "./loop-stamp";
 
 import type { PropValue } from "@diffusionstudio/jsx";
 import type {
@@ -373,48 +373,6 @@ function boundNames(callback: LoopCallback): Set<string> {
     for (const identifier of name.getDescendantsOfKind(SyntaxKind.Identifier)) names.add(identifier.getText());
   }
   return names;
-}
-
-/** An expression without what only a type checker reads into it: parentheses, `as`, `satisfies`, `!`. */
-function bare(node: Node): Node {
-  for (;;) {
-    if (
-      node.isKind(SyntaxKind.ParenthesizedExpression) ||
-      node.isKind(SyntaxKind.AsExpression) ||
-      node.isKind(SyntaxKind.SatisfiesExpression) ||
-      node.isKind(SyntaxKind.TypeAssertionExpression) ||
-      node.isKind(SyntaxKind.NonNullExpression)
-    ) {
-      node = node.getExpression();
-    } else {
-      return node;
-    }
-  }
-}
-
-/**
- * How many items a loop renders, when the file says so without being run: an
- * array written out as its `each`, or as a top-level `const` of this file its
- * `each` names. Undefined for anything else — what a call, an import or a
- * filter comes to, only a render can count.
- */
-function countOf(sourceFile: SourceFile, loop: JsxElement): number | undefined {
-  const each = attributeOf(loop.getOpeningElement(), "each")?.getInitializer()?.asKind(SyntaxKind.JsxExpression)?.getExpression();
-  let list = each && bare(each);
-
-  if (list?.isKind(SyntaxKind.Identifier)) {
-    const declaration = sourceFile.getVariableDeclaration(list.getText());
-    const statement = declaration?.getVariableStatement();
-    if (!declaration || statement?.getParent() !== sourceFile || statement.getDeclarationKind() !== VariableDeclarationKind.Const) {
-      return undefined;
-    }
-    const initializer = declaration.getInitializer();
-    list = initializer && bare(initializer);
-  }
-
-  if (!list?.isKind(SyntaxKind.ArrayLiteralExpression)) return undefined;
-  const elements = list.getElements();
-  return elements.some((element) => element.isKind(SyntaxKind.SpreadElement)) ? undefined : elements.length;
 }
 
 /** Whether an attribute's value mentions any of `names`. */
@@ -793,12 +751,15 @@ class SourceWriter {
       ...(Object.keys(declined).length ? { declined } : {}),
     };
     if (this.context.strict && skipped.length) return { skipped, error: `Could not save all changes: ${skipped.join(', ')}` };
-    if (this.context.commit) {
-      await this.context.commit([...this.files].flatMap(([path, open]) => {
-        const after = open.sourceFile.getFullText();
-        return after === open.text ? [] : [{ path, before: open.text, after }];
-      }), result);
-    } else await this.save();
+    const plan = [...this.files].flatMap(([path, open]) => {
+      const after = open.sourceFile.getFullText();
+      return after === open.text ? [] : [{ path, before: open.text, after }];
+    });
+    if (this.context.commit) await this.context.commit(plan, result);
+    else await this.save();
+    // Noted once the plan is out of this write's hands: one that never lands
+    // leaves a text behind that no file holds, which vouches for nothing.
+    for (const { path, before, after } of plan) this.context.lineage?.note(absolute(this.context.dir, path), before, after);
     return result;
   }
 
@@ -1105,15 +1066,14 @@ class SourceWriter {
    *
    * Returns why it would not, and leaves the tree as it was, when the loop is
    * not the one the canvas rendered any more (`stale`): the element is gone or
-   * out of its loop, the loop says something else than when it was compiled
-   * (see `SourceUnroll.loop`), or the file lists another number of items than
-   * the canvas has iterations. Also when it is not one the source can be asked
-   * to spell out (`unsupported`): a loop within a loop, a callback that
-   * computes rather than returns JSX, a body with anything but composition
-   * elements in it (a component's props are its own, and control flow renders
-   * on its own terms), an attribute that leans on the item and that the canvas
-   * did not report a value for, or an iteration the canvas knows less about
-   * than the body asks.
+   * out of its loop, or someone other than the canvas has written to the file
+   * since it was compiled, anywhere in it (see `SourceUnroll.loop`). Also when
+   * it is not one the source can be asked to spell out (`unsupported`): a loop
+   * within a loop, a callback that computes rather than returns JSX, a body
+   * with anything but composition elements in it (a component's props are its
+   * own, and control flow renders on its own terms), an attribute that leans
+   * on the item and that the canvas did not report a value for, or an
+   * iteration the canvas knows less about than the body asks.
    */
   private unrollLoop(
     file: string,
@@ -1126,13 +1086,15 @@ class SourceWriter {
     const tag = locator === undefined ? undefined : findTag(sourceFile, locator);
     const loop = tag === undefined ? undefined : loopOf(elementOf(tag));
     if (!tag || !loop) return "stale";
-    // A stamp that carries no digest (one an older build made) says nothing
-    // the file can be held against, and spelling out from it could be just as
-    // stale: it is declined too.
+    // Held against the file as this write found it, not as the edits before
+    // this one in it left it. A stamp that carries no digest (one an older
+    // build made) says nothing the file can be held against, and spelling out
+    // from it could be just as stale: it is declined too.
     const digest = digestOf(edit.loop);
-    if (digest === undefined || digest !== loopDigest(loop.getText())) return "stale";
-    const count = countOf(sourceFile, loop);
-    if (count !== undefined && count !== edit.iterations.length) return "stale";
+    if (digest === undefined) return "stale";
+    const found = this.files.get(file)!.text;
+    const lineage = this.context.lineage;
+    if (!(lineage ? lineage.descends(absolute(this.context.dir, file), found, digest) : fileDigest(found) === digest)) return "stale";
     if (loopOf(loop)) return "unsupported";
 
     const shape = loopBody(loop);

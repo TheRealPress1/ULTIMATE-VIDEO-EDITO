@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { transformAsync } from '@babel/core';
 import { transform } from 'esbuild';
 import { applyEdits } from '@desktop/edit';
+import { WriteLineage } from '@desktop/loop-stamp';
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from '@desktop/source';
 import { mount } from '@diffusionstudio/reconciler';
 import { Loop, Source, createRuntimeWorld, getEntityChildren } from '@diffusionstudio/runtime';
@@ -30,7 +31,8 @@ afterAll(() => vi.unstubAllGlobals());
 
 // A `<For>` from the file to the canvas and back: compiled the way the app compiles it (the desktop's babel
 // plugins, then esbuild), mounted on the reactive build of Solid, edited through the editor, batched by the
-// writer and written by the desktop's patcher in strict mode, as the app runs it. The file has to end up saying
+// writer and written by the desktop's patcher in strict mode with what the canvas's writes made of the file, as
+// the app runs it. The file has to end up saying
 // what the canvas shows, and a loop the patcher will not spell out must leave the file and the save as they were.
 
 const load = createRequire(import.meta.url);
@@ -111,7 +113,8 @@ beforeEach(async () => {
     removeItem: (name: string) => { storage.delete(name); },
   });
   dir = await mkdtemp(join(tmpdir(), 'unroll-save-'));
-  mocks.write.mockReset().mockImplementation((folder: string, edits) => applyEdits({ dir: folder, strict: true }, edits));
+  const lineage = new WriteLineage();
+  mocks.write.mockReset().mockImplementation((folder: string, edits) => applyEdits({ dir: folder, strict: true, lineage }, edits));
   mocks.toast.mockReset();
   world = createRuntimeWorld('unroll-save');
 });
@@ -145,6 +148,21 @@ describe('an edit to one item of a <For>', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(captureComposition(world)).toEqual(recordComposition(await compile(written)));
   });
+
+  it('saves it over what the canvas\'s own earlier writes made of the file', async () => {
+    await open(project(FOR));
+    const editor = getDocumentEditor(world);
+    editor.editText(find('title'), 'Bye');
+    await flushProjectEdits(dir);
+
+    editor.editProperty(clips()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+
+    expect(await source()).toContain('>Bye</text>');
+    expect((await source()).match(/<video /g)).toHaveLength(3);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(projectSaveState(dir).status).toBe('saved');
+  });
 });
 
 describe('an edit to one item of a <For> the file cannot spell out', () => {
@@ -169,6 +187,23 @@ describe('an edit to one item of a <For> the file cannot spell out', () => {
       ['index.tsx:clip', true], ['index.tsx:clip', true], ['index.tsx:clip', true],
     ]);
   });
+
+  it('is said once for the gesture, which goes on being put back until the file is mounted again', async () => {
+    await open(project(COMPUTED));
+    const editor = getDocumentEditor(world);
+    editor.editProperty(clips()[1]!, 'end', 6);
+    await flushProjectEdits(dir);
+
+    // The drag carries on past the pause the write went out in.
+    editor.editProperty(clips()[1]!, 'end', 6.5);
+    editor.editProperty(clips()[2]!, 'end', 13);
+    await flushProjectEdits(dir);
+
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(projectSaveState(dir).status).toBe('saved');
+  });
 });
 
 describe('an edit to one item of a <For> whose list someone changed before the write', () => {
@@ -187,5 +222,31 @@ describe('an edit to one item of a <For> whose list someone changed before the w
     expect(mocks.toast).toHaveBeenCalledTimes(1);
     expect(mocks.toast).toHaveBeenCalledWith('This edit was not saved', expect.anything());
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not either when the list is built elsewhere in the file and changed there', async () => {
+    // The talking-head walkthrough's shape: kept ranges, chained into clips at the top of the file.
+    const header = (kept: string): string => `const kept = [
+${kept}];
+let cursor = 0;
+const clips = kept.map((range) => {
+  const start = cursor;
+  cursor += range.sourceOut - range.sourceIn;
+  return { ...range, start };
+});
+`;
+    const ranges = ['  { sourceIn: 12.36, sourceOut: 17.08 },\n', '  { sourceIn: 21.5, sourceOut: 26.94 },\n', '  { sourceIn: 31.12, sourceOut: 33.4 },\n'];
+    const loop = `<For each={clips}>{(clip) => <video id="clip" src="take.mov" start={clip.start} sourceIn={clip.sourceIn} sourceOut={clip.sourceOut} />}</For>`;
+    await open(project(loop, header(ranges.join(''))));
+
+    getDocumentEditor(world).editProperty(clips()[1]!, 'sourceOut', 26);
+    // The agent keeps a fourth range while the edit waits for its write.
+    const changed = project(loop, header([...ranges, '  { sourceIn: 40.77, sourceOut: 47.3 },\n'].join('')));
+    await writeFile(join(dir, 'index.tsx'), changed);
+    await flushProjectEdits(dir);
+
+    expect(await source()).toBe(changed);
+    expect(mocks.toast).toHaveBeenCalledWith('This edit was not saved', expect.anything());
+    expect(projectSaveState(dir).status).toBe('saved');
   });
 });

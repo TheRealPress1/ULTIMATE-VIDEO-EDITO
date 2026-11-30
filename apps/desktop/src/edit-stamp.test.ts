@@ -17,7 +17,7 @@ import { transformAsync } from "@babel/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyEdits, stampProject } from "./edit";
-import { formatLoop } from "./loop-stamp";
+import { fileDigest, formatLoop } from "./loop-stamp";
 import { sourcePlugin } from "./source";
 
 const FILE = "index.tsx";
@@ -97,15 +97,16 @@ export default () => <scene id="scene"><video id={NAME} src="a.mp4" start={0} en
 
   it("is not carried into the copies a <For> is spelled out as, which keep only their own names", async () => {
     const loop = `<For each={SHOTS}>{(src, i) => <video id={\`clip-\${i()}\`} id="clip" src={src} />}</For>`;
-    await write(`import { For } from "solid-js";
+    const text = `import { For } from "solid-js";
 const SHOTS = ["a.mp4", "b.mp4"];
 export default () => <scene id="scene">${loop}</scene>;
-`);
+`;
+    await write(text);
 
     const result = await applyEdits({ dir, strict: true }, [{
       kind: "unroll",
       source: `${FILE}:clip`,
-      loop: formatLoop(FILE, 1, loop),
+      loop: formatLoop(FILE, 1, fileDigest(text)),
       iterations: [
         { [`${FILE}:clip`]: { props: { src: "a.mp4" } } },
         { [`${FILE}:clip`]: { props: { src: "b.mp4" }, pending: "pending#1" } },

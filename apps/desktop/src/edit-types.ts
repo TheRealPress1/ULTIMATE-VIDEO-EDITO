@@ -22,6 +22,19 @@ export interface SourceContext {
   /** A transactional writer takes a complete plan instead of writing files here. */
   commit?: (files: { path: string; before: string; after: string }[], result: WriteResult) => Promise<void>;
   strict?: boolean;
+  /**
+   * What the canvas's earlier writes made of each file, for a write that is
+   * the canvas's too: it is told what this one makes of them, and an unroll
+   * holds the file against it (see `SourceUnroll.loop`). Without it, a file is
+   * only the one a stamp names if nothing has written to it since.
+   */
+  lineage?: SourceLineage;
+}
+
+/** See `WriteLineage` in `./loop-stamp`. Paths are absolute. */
+export interface SourceLineage {
+  note(path: string, before: string, after: string): void;
+  descends(path: string, text: string, digest: string): boolean;
 }
 
 /**
@@ -102,11 +115,11 @@ export type SourceIteration = Record<string, { props: Record<string, PropValue>;
  * change to one of them means writing them down first.
  *
  * `loop` is the stamp the compile gave the loop's elements (see `LOOP_ATTR`),
- * which carries a digest of what the loop said. With the number of
- * iterations, it is the loop as the canvas knew it: a write finds a file
- * someone else changed since (an agent added a shot, a restart replays an
- * old journal), and spelling out what the canvas rendered then would write
- * over that change, so the unroll is declined as stale instead.
+ * which carries a digest of the file the canvas was compiled from. A write
+ * that finds the file changed by anyone but the canvas since (an agent added
+ * a shot, anywhere the list is built; a restart replays an old journal)
+ * would write over that change by spelling out what the canvas rendered
+ * then, so the unroll is declined as stale instead (see `./loop-stamp`).
  */
 export interface SourceUnroll {
   kind: "unroll";

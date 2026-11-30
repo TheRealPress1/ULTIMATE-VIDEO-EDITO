@@ -36,12 +36,13 @@ export const SOURCE_ATTR = "__source";
 /**
  * Attribute the compile step stamps onto every composition element that sits
  * in the body of a `<For>` or `<Index>`, carrying the source of that loop and
- * a digest of what it said (`<file>:<position of the loop element>#<digest>`).
+ * a digest of the file it was compiled from
+ * (`<file>:<position of the loop element>#<digest>`).
  * Every iteration renders the same element, so its entities share one
  * `SOURCE_ATTR` and cannot be written to one at a time; the loop stamp is what
  * lets the editor tell that, gather the loop's entities, and have the source
  * unrolled into one element per iteration before it writes — and the digest is
- * what lets the writer see that the loop is no longer the one the editor
+ * what lets the writer see that the file is no longer the one the editor
  * rendered. To everything but the compile and the writer it is a name and
  * nothing else. Only the nearest loop is named: an element in a loop within a
  * loop is that inner loop's business.

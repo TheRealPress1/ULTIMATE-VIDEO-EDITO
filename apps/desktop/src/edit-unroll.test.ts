@@ -17,7 +17,7 @@ import { transformAsync } from "@babel/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyEdits } from "./edit";
-import { formatLoop } from "./loop-stamp";
+import { WriteLineage, fileDigest, formatLoop } from "./loop-stamp";
 import { sourcePlugin } from "./source";
 
 import type { SourceEdit, SourceIteration, WriteResult } from "./edit";
@@ -49,8 +49,8 @@ export default () => (
 
 const FOR = `<For each={SHOTS}>{(shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} sourceIn={shot.sourceIn} />}</For>`;
 
-/** The stamp the compile gives the elements of `loop` (its position is a name, which the writer does not check). */
-const stamp = (loop: string): string => formatLoop(FILE, 3, loop);
+/** The stamp the compile gives a loop's elements in `compiled` (its position is a name, which the writer does not check). */
+const stamp = (compiled: string): string => formatLoop(FILE, 3, fileDigest(compiled));
 
 /** What the canvas reads off the three shots of `SHOTS`, the first keeping the body's names. */
 const rendered = (ids: string[] = ["clip"], props = (index: number): Record<string, number | string> => [
@@ -65,8 +65,21 @@ const rendered = (ids: string[] = ["clip"], props = (index: number): Record<stri
   ])));
 };
 
-const unroll = (loop: string, iterations: SourceIteration[] = rendered(), source = `${FILE}:clip`): SourceEdit =>
-  ({ kind: "unroll", source, loop: stamp(loop), iterations });
+/** The unroll a canvas that was compiled from `compiled` asks for. */
+const unroll = (compiled: string, iterations: SourceIteration[] = rendered(), source = `${FILE}:clip`): SourceEdit =>
+  ({ kind: "unroll", source, loop: stamp(compiled), iterations });
+
+/** The stamp the compile itself gives the loop's elements in `text`. */
+const compiledStamp = async (text: string): Promise<string> => {
+  const compiled = await transformAsync(text, {
+    filename: FILE,
+    babelrc: false,
+    configFile: false,
+    parserOpts: { plugins: ["jsx", "typescript"] },
+    plugins: [[sourcePlugin, { file: FILE }]],
+  });
+  return /__loop="([^"]+)"/.exec(compiled!.code!)![1]!;
+};
 
 let dir: string;
 const write = (text: string): Promise<void> => writeFile(join(dir, FILE), text);
@@ -86,7 +99,7 @@ describe("spelling a <For> out", () => {
     await write(project(FOR));
 
     const result = await applyEdits({ dir, strict: true }, [
-      unroll(FOR),
+      unroll(project(FOR)),
       { kind: "set", source: "pending#1", props: { end: 6 } },
     ]);
 
@@ -120,7 +133,7 @@ describe("spelling a <For> out", () => {
       iteration[`${FILE}:label`]!.text = `Shot ${index + 1}`;
     }
 
-    const result = await applyEdits({ dir, strict: true }, [unroll(loop, iterations, `${FILE}:card`)]);
+    const result = await applyEdits({ dir, strict: true }, [unroll(project(loop), iterations, `${FILE}:card`)]);
 
     expect(result.skipped).toEqual([]);
     expect(result.unrolled).toEqual([`${FILE}:card`]);
@@ -135,26 +148,43 @@ describe("spelling a <For> out", () => {
     ].join("\n        ")));
   });
 
-  it("counts a list written as a const the type checker is told about", async () => {
-    const typed = (list: string): string => list.replace("];", "] as const satisfies readonly object[];");
-    await write(project(FOR, typed(SHOTS)));
-    expect((await applyEdits({ dir, strict: true }, [unroll(FOR)])).unrolled).toEqual([`${FILE}:clip`]);
+  it("spells out the list the loop reads, not another of the same name further out", async () => {
+    // A component's own SHOTS, beside a top-level one with a single item.
+    const text = `import { For } from "solid-js";
 
-    await write(project(FOR, typed(SHOTS.replace("];", `  { src: "d.mp4", start: 12, end: 15, sourceIn: 0 },\n];`))));
-    expect(await applyEdits({ dir, strict: true }, [unroll(FOR)])).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "stale" } });
+const SHOTS = ["x.mp4"];
+
+function Row() {
+  const SHOTS = ["a.mp4", "b.mp4", "c.mp4"];
+  return <sequence id="row"><For each={SHOTS}>{(src) => <video id="clip" src={src} />}</For></sequence>;
+}
+
+export default () => <scene id="scene"><Row /></scene>;
+`;
+    await write(text);
+
+    const result = await applyEdits({ dir, strict: true }, [unroll(text, rendered(["clip"], (index) => ({ src: `${"abc"[index]}.mp4` })))]);
+
+    expect(result.skipped).toEqual([]);
+    expect(result.unrolled).toEqual([`${FILE}:clip`]);
+    expect((await read()).match(/<video /g)).toHaveLength(3);
   });
 
-  it("is still the loop the canvas rendered after a move re-indented it", async () => {
+  it("is still the file the canvas compiled after the canvas's own writes, a move that re-indented the loop among them", async () => {
     const loop = `<For each={SHOTS}>
           {(shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} sourceIn={shot.sourceIn} />}
         </For>`;
-    await write(project(loop).replace(`      <text id="title"`, `      <group id="holder">\n      </group>\n      <text id="title"`));
+    const compiled = project(loop).replace(`      <text id="title"`, `      <group id="holder">\n      </group>\n      <text id="title"`);
+    await write(compiled);
+    const lineage = new WriteLineage();
 
-    // The row goes into a group, a level deeper, in a write of its own; the canvas still has the stamp it compiled.
-    expect(await applyEdits({ dir, strict: true }, [{ kind: "move", source: `${FILE}:row`, parent: `${FILE}:holder` }])).toEqual({ skipped: [] });
+    // The row goes into a group, a level deeper, and the title changes, in writes of their own; the canvas
+    // still has the stamps it compiled.
+    expect(await applyEdits({ dir, strict: true, lineage }, [{ kind: "move", source: `${FILE}:row`, parent: `${FILE}:holder` }])).toEqual({ skipped: [] });
+    expect(await applyEdits({ dir, strict: true, lineage }, [{ kind: "set", source: `${FILE}:title`, props: { end: 5 } }])).toEqual({ skipped: [] });
     expect(await read()).toContain(`          {(shot) =>`);
 
-    const result = await applyEdits({ dir, strict: true }, [unroll(loop)]);
+    const result = await applyEdits({ dir, strict: true, lineage }, [unroll(compiled)]);
 
     expect(result.skipped).toEqual([]);
     expect(result.unrolled).toEqual([`${FILE}:clip`]);
@@ -163,14 +193,7 @@ describe("spelling a <For> out", () => {
   it("agrees with the compile on what the loop is", async () => {
     const source = project(FOR);
     await write(source);
-    const compiled = await transformAsync(source, {
-      filename: FILE,
-      babelrc: false,
-      configFile: false,
-      parserOpts: { plugins: ["jsx", "typescript"] },
-      plugins: [[sourcePlugin, { file: FILE }]],
-    });
-    const loop = /__loop="([^"]+)"/.exec(compiled!.code!)![1]!;
+    const loop = await compiledStamp(source);
 
     const result = await applyEdits({ dir, strict: true }, [{ kind: "unroll", source: `${FILE}:clip`, loop, iterations: rendered() }]);
 
@@ -218,21 +241,67 @@ describe("a loop the writer will not spell out", () => {
       ["clip"],
     ],
   ])("is declined for %s, the file left as it was and the write not failed", async (_, loop, ids) => {
-    const inner = /<For each=\{row\}>.*?<\/For>/.exec(loop!)?.[0] ?? loop!;
-    await untouched(project(loop!), [unroll(inner, rendered(ids))], "unsupported");
+    await untouched(project(loop!), [unroll(project(loop!), rendered(ids))], "unsupported");
   });
 
   it("is declined as stale when the loop says something else than when the canvas rendered it", async () => {
-    await untouched(project(FOR.replace("end={shot.end}", "end={shot.start + 4}")), [unroll(FOR)], "stale");
+    await untouched(project(FOR.replace("end={shot.end}", "end={shot.start + 4}")), [unroll(project(FOR))], "stale");
   });
 
-  it("is declined as stale when the list it counts has another number of items", async () => {
-    await untouched(project(FOR, SHOTS.replace("];", `  { src: "d.mp4", start: 12, end: 15 },\n];`)), [unroll(FOR)], "stale");
+  it("is declined as stale when its list has another number of items", async () => {
+    await untouched(project(FOR, SHOTS.replace("];", `  { src: "d.mp4", start: 12, end: 15 },\n];`)), [unroll(project(FOR))], "stale");
   });
 
-  it("is declined as stale when a list written in the loop has another number of items", async () => {
-    const loop = `<For each={["a.mp4", "b.mp4"]}>{(src) => <video id="clip" src={src} />}</For>`;
-    await untouched(project(loop), [unroll(loop)], "stale");
+  it("is declined as stale when an item of its list says something else, the count the same", async () => {
+    await untouched(project(FOR, SHOTS.replace(`"b.mp4"`, `"e.mp4"`)), [unroll(project(FOR))], "stale");
+  });
+
+  it("is declined as stale when the list it reads is built elsewhere in the file and changed there", async () => {
+    // The talking-head walkthrough's shape: kept ranges, chained into clips at the top of the file.
+    const header = (kept: string): string => `const raw = "take.mov";
+const kept = [
+${kept}];
+let cursor = 0;
+const clips = kept.map((range) => {
+  const start = cursor;
+  cursor += range.sourceOut - range.sourceIn;
+  return { ...range, start };
+});
+`;
+    const ranges = [`  { sourceIn: 12.36, sourceOut: 17.08 },\n`, `  { sourceIn: 21.5, sourceOut: 26.94 },\n`, `  { sourceIn: 31.12, sourceOut: 33.4 },\n`];
+    const loop = `<For each={clips}>{(clip) => <video id="clip" src={raw} start={clip.start} sourceIn={clip.sourceIn} sourceOut={clip.sourceOut} />}</For>`;
+    const compiled = project(loop, header(ranges.join("")));
+    const iterations = rendered(["clip"], (index) => [
+      { src: "take.mov", start: 0, sourceIn: 12.36, sourceOut: 17.08 },
+      { src: "take.mov", start: 4.72, sourceIn: 21.5, sourceOut: 26.94 },
+      { src: "take.mov", start: 10.16, sourceIn: 31.12, sourceOut: 33.4 },
+    ][index]!);
+    const edit: SourceEdit = { kind: "unroll", source: `${FILE}:clip`, loop: await compiledStamp(compiled), iterations };
+    // Over the file it was compiled from, the canvas's three clips are spelled out.
+    await write(compiled);
+    expect((await applyEdits({ dir, strict: true }, [edit])).unrolled).toEqual([`${FILE}:clip`]);
+
+    // An agent keeps a fourth range before the canvas's edit is written.
+    const changed = project(loop, header([...ranges, `  { sourceIn: 40.77, sourceOut: 47.3 },\n`].join("")));
+    await write(changed);
+    const result = await applyEdits({ dir, strict: true }, [edit]);
+
+    expect(result).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "stale" } });
+    expect(await read()).toBe(changed);
+  });
+
+  it("is declined as stale when someone else wrote to the file after the canvas's own write", async () => {
+    const compiled = project(FOR);
+    await write(compiled);
+    const lineage = new WriteLineage();
+    await applyEdits({ dir, strict: true, lineage }, [{ kind: "set", source: `${FILE}:title`, props: { end: 5 } }]);
+    const changed = (await read()).replace(`"b.mp4"`, `"e.mp4"`);
+    await write(changed);
+
+    const result = await applyEdits({ dir, strict: true, lineage }, [unroll(compiled)]);
+
+    expect(result).toEqual({ skipped: [], declined: { [`${FILE}:clip`]: "stale" } });
+    expect(await read()).toBe(changed);
   });
 
   it("is declined as stale when its stamp says nothing about what it was", async () => {
@@ -240,7 +309,7 @@ describe("a loop the writer will not spell out", () => {
   });
 
   it("is declined as stale when the element is not in the file any more", async () => {
-    await untouched(project(FOR.replaceAll('"clip"', '"shot"')), [unroll(FOR)], "stale");
+    await untouched(project(FOR.replaceAll('"clip"', '"shot"')), [unroll(project(FOR))], "stale");
   });
 
   it("leaves out what was addressed to what it rendered, and writes everything else", async () => {
@@ -249,7 +318,7 @@ describe("a loop the writer will not spell out", () => {
     await write(text);
 
     const result = await applyEdits({ dir, strict: true }, [
-      unroll(loop),
+      unroll(text),
       // Inserted under one iteration's copy, and then given a prop by its own pending name.
       { kind: "insert", source: "pending#7", parent: "pending#1", tag: "animation", props: { type: "fade" } },
       { kind: "set", source: "pending#7", props: { duration: 1 } },
@@ -268,7 +337,7 @@ describe("a loop the writer will not spell out", () => {
     const text = project(loop);
     await write(text);
 
-    const result = await applyEdits({ dir, strict: true }, [unroll(loop), { kind: "set", source: `${FILE}:ghost`, props: { end: 2 } }]);
+    const result = await applyEdits({ dir, strict: true }, [unroll(text), { kind: "set", source: `${FILE}:ghost`, props: { end: 2 } }]);
 
     expect(result.skipped).toEqual([`${FILE}:ghost`]);
     expect(result.error).toBeDefined();
