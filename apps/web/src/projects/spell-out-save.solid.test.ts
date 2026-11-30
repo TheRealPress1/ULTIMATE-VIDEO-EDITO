@@ -116,7 +116,7 @@ const host = (meanwhile?: () => Promise<void>): SpellOutHost & { plan: Mock<Spel
   reactive: () => mounted!.reactive(),
   flush: () => flushProjectEdits(dir),
   plan: vi.fn(async (edits: SourceEdit[]) => {
-    const plan = await planWrite({ dir, lineage }, edits, async (texts) => ({ ok: true, code: await compile(texts.get('index.tsx')!) }));
+    const plan = await planWrite({ dir, lineage }, edits, async (texts) => ({ ok: true, code: await compile(texts.get('index.tsx') ?? await source()) }));
     await meanwhile?.();
     return plan;
   }),

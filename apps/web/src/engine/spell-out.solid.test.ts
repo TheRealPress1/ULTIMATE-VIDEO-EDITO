@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.hoisted(() => {
   for (const name of ['DOMMatrix', 'HTMLImageElement', 'HTMLCanvasElement', 'HTMLElement', 'Element', 'Text', 'Path2D', 'OffscreenCanvas', 'ResizeObserver']) vi.stubGlobal(name, class {});
@@ -8,7 +8,7 @@ vi.hoisted(() => {
 });
 import { createRequire } from 'node:module';
 import { transformAsync } from '@babel/core';
-import { transform } from 'esbuild';
+import { build, transform } from 'esbuild';
 import { applyEdits } from '@desktop/edit';
 import { WriteLineage } from '@desktop/loop-stamp';
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from '@desktop/source';
@@ -38,19 +38,41 @@ const preset = (name: string): unknown => {
   return loaded.default ?? loaded;
 };
 
-const compile = async (source: string): Promise<string> => {
-  const file = 'index.tsx';
-  const babel = await transformAsync(source, {
-    filename: file,
-    babelrc: false,
-    configFile: false,
-    plugins: [[sourcePlugin, { file }], canonicalizeTagsPlugin, [inspectPlugin, { file }]],
-    presets: [
-      [preset('babel-preset-solid'), { generate: 'universal', moduleName: '@diffusionstudio/jsx' }],
-      [preset('@babel/preset-typescript'), { onlyRemoveTypeImports: true }],
-    ],
+const babel = async (source: string, file = 'index.tsx'): Promise<string> => (await transformAsync(source, {
+  filename: file,
+  babelrc: false,
+  configFile: false,
+  plugins: [[sourcePlugin, { file }], canonicalizeTagsPlugin, [inspectPlugin, { file }]],
+  presets: [
+    [preset('babel-preset-solid'), { generate: 'universal', moduleName: '@diffusionstudio/jsx' }],
+    [preset('@babel/preset-typescript'), { onlyRemoveTypeImports: true }],
+  ],
+}))!.code!;
+
+const compile = async (source: string): Promise<string> => (await transform(await babel(source), { format: 'cjs', loader: 'js' })).code;
+
+/** The project in the folder bundled the way main bundles it: every file of it compiled, a planned write's `texts` over the disk's. */
+const bundleFolder = async (texts: ReadonlyMap<string, string> = new Map()): Promise<string> => {
+  const root = await realpath(dir);
+  const result = await build({
+    entryPoints: [join(root, 'index.tsx')],
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    external: ['solid-js', 'solid-js/*', '@diffusionstudio/jsx'],
+    logLevel: 'silent',
+    plugins: [{
+      name: 'project',
+      setup(project) {
+        project.onLoad({ filter: /\.tsx?$/ }, async ({ path }) => {
+          const file = relative(root, path);
+          return { contents: await babel(texts.get(file) ?? await readFile(path, 'utf8'), file), loader: 'js' };
+        });
+      },
+    }],
   });
-  return (await transform(babel!.code!, { format: 'cjs', loader: 'js' })).code;
+  return result.outputFiles[0]!.text;
 };
 
 const SHOTS = `const SHOTS = [
@@ -94,10 +116,12 @@ const open = async (text: string): Promise<void> => {
 };
 
 /**
- * What the editor page hands the spell-out: the mount's reactivity, main's dry run, and a flush that writes what the
- * editor asked for with the desktop's patcher, as the edit writer would.
+ * What the editor page hands the spell-out: the mount's reactivity, main's dry run (compiled by `bundled`), and a flush
+ * that writes what the editor asked for with the desktop's patcher, as the edit writer would.
  */
-const host = (): SpellOutHost & { plan: ReturnType<typeof vi.fn> } => {
+const host = (
+  bundled = async (texts: ReadonlyMap<string, string>) => compile(texts.get('index.tsx') ?? await source()),
+): SpellOutHost & { plan: ReturnType<typeof vi.fn> } => {
   const queue: SourceEdit[] = [];
   getDocumentEditor(world).onWrite((edit) => {
     if (edit.kind === 'unroll') queue.push({ kind: edit.kind, source: edit.source, loop: edit.loop, iterations: edit.iterations });
@@ -112,7 +136,7 @@ const host = (): SpellOutHost & { plan: ReturnType<typeof vi.fn> } => {
       if (result.error) throw new Error(result.error);
       getDocumentEditor(world).restamp(result.ids ?? {});
     },
-    plan: vi.fn((edits: SourceEdit[]) => planWrite({ dir, lineage }, edits, async (texts) => ({ ok: true, code: await compile(texts.get('index.tsx')!) }))),
+    plan: vi.fn((edits: SourceEdit[]) => planWrite({ dir, lineage }, edits, async (texts) => ({ ok: true, code: await bundled(texts) }))),
   };
 };
 
@@ -268,6 +292,44 @@ const use = (src: string) => (used.push(src), src);
     expect(written).toEqual([]);
     expect(await source()).toBe(text);
     expect(items('clip')).toHaveLength(3);
+  });
+});
+
+describe('a .map over a list imported from another file', () => {
+  const index = project(`{SHOTS.map((shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} />)}`, 'import { SHOTS } from "./shots";\n');
+  const shots = (extra = ''): string => `export ${SHOTS.replace('];', `${extra}];`)}`;
+
+  const openFolder = async (): Promise<void> => {
+    await writeFile(join(dir, 'shots.ts'), shots());
+    await writeFile(join(dir, 'index.tsx'), index);
+    mounted = mount(await bundleFolder(), world);
+  };
+
+  it('is written out item by item, and the file renders what the canvas showed', async () => {
+    await openFolder();
+    const before = captureComposition(world);
+
+    expect(await spellOut(world, items('clip')[1]!, host(bundleFolder))).toEqual({ ok: true, file: 'index.tsx', count: 3 });
+
+    expect(await source()).toContain('<video id="clip-3" src="c.mp4" start={7} end={12.367} />');
+    expect(JSON.stringify(captureComposition(world)).replaceAll(/index\.tsx:(\w+)-[23]\b/g, 'index.tsx:$1')).toBe(JSON.stringify(before));
+    expect(exact(captureComposition(world))).toEqual(exact(recordComposition(await bundleFolder())));
+  });
+
+  it('is not written out over a shot an agent added there that the canvas does not show yet', async () => {
+    await openFolder();
+    // The file the list is written in is the one the canvas compiled: only the project as a whole says otherwise.
+    await writeFile(join(dir, 'shots.ts'), shots('  { src: "d.mp4", start: 12.367, end: 15, sourceIn: 0 },\n'));
+    const main = host(bundleFolder);
+
+    const result = await spellOut(world, items('clip')[1]!, main);
+
+    expect(result).toMatchObject({ ok: false, reason: 'stale' });
+    expect(main.plan).toHaveBeenCalledTimes(1);
+    expect(written).toEqual([]);
+    expect(await source()).toBe(index);
+    expect(items('clip')).toHaveLength(3);
+    expect(items('clip').every((entity) => entity.has(Mapped))).toBe(true);
   });
 });
 

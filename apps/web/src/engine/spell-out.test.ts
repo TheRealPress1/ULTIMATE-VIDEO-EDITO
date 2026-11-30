@@ -65,14 +65,17 @@ function reopen(project: Spec): void {
   open(project);
 }
 
-/** A main whose dry run names every copy `clip-<n>` and compiles to `code`, or answers with `plan` itself. */
-function host(code = bundle(spelled()), overrides: Partial<SpellOutHost> & { answer?: (edits: SourceEdit[]) => WritePlan } = {}) {
+/**
+ * A main whose dry run names every copy `clip-<n>` and compiles to `code`, the project as it is to `current`, or
+ * answers with `plan` itself.
+ */
+function host(code = bundle(spelled()), overrides: Partial<SpellOutHost> & { answer?: (edits: SourceEdit[]) => WritePlan; current?: string } = {}) {
   const plan = vi.fn(async (sent: SourceEdit[]): Promise<WritePlan> => {
     if (overrides.answer) return overrides.answer(sent);
     const unroll = sent[0] as Extract<SourceEdit, { kind: 'unroll' }>;
     const ids = Object.fromEntries(unroll.iterations.flatMap((iteration, index) =>
       Object.values(iteration).flatMap(({ pending }) => (pending ? [[pending, `index.tsx:clip-${index + 1}`]] : []))));
-    return { result: { skipped: [], ids, unrolled: [unroll.source] }, code };
+    return { result: { skipped: [], ids, unrolled: [unroll.source] }, code, current: overrides.current ?? bundle(listed()) };
   });
   return { reactive: () => false, flush: vi.fn(async () => {}), ...overrides, plan };
 }
@@ -197,13 +200,28 @@ describe('spelling a list out', () => {
     expect(clips().every((clip) => clip.get(Mapped)?.value === MAP)).toBe(true);
   });
 
+  it('touches nothing when the project says something the canvas does not show yet: a list changed in another file', async () => {
+    // The list is imported, and an agent added a shot to the file it is in: the write would hold only this file
+    // against the stamp, and spell out the three shots the canvas has over the agent's four.
+    const added = { src: 'd.mp4', start: 12, end: 15 };
+    const main = host(undefined, { current: bundle(listed([...SHOTS, added].map((shot) => el('Video', 'clip', { ...shot, __map: MAP })))) });
+
+    const result = await spellOut(world, clips()[1]!, main);
+
+    expect(result).toMatchObject({ ok: false, reason: 'stale', detail: expect.stringContaining('holds 4 elements, not 5') });
+    expect(main.plan).toHaveBeenCalledTimes(1);
+    expect(edits).toEqual([]);
+    expect(sources()).toEqual(['index.tsx:clip', 'index.tsx:clip', 'index.tsx:clip']);
+    expect(clips().every((clip) => clip.get(Mapped)?.value === MAP)).toBe(true);
+  });
+
   it('touches nothing when the items changed while main planned', async () => {
     const main = host(undefined, {
       answer: (sent) => {
         // An agent's edit, made in place, lands meanwhile.
         editor().applyExternal(() => editor().editProperty(clips()[2]!, 'end', 13));
         const unroll = sent[0] as Extract<SourceEdit, { kind: 'unroll' }>;
-        return { result: { skipped: [], ids: {}, unrolled: [unroll.source] }, code: bundle(spelled()) };
+        return { result: { skipped: [], ids: {}, unrolled: [unroll.source] }, code: bundle(spelled()), current: bundle(listed()) };
       },
     });
 

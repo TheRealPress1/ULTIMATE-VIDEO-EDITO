@@ -45,17 +45,21 @@ afterEach(async () => {
 });
 
 describe("a planned write", () => {
-  it("compiles the files as the write would leave them, and writes nothing", async () => {
-    const compile = vi.fn(async (texts: ReadonlyMap<string, string>) => ({ ok: true as const, code: `compiled ${texts.get(FILE)!.length}` }));
+  it("compiles the files as the write would leave them, and the project as it is, and writes nothing", async () => {
+    const compile = vi.fn(async (texts: ReadonlyMap<string, string>) => ({ ok: true as const, code: `compiled ${texts.get(FILE)?.length ?? "from disk"}` }));
     const onWrite = vi.fn();
 
     const plan = await planWrite({ dir, onWrite }, [UNROLL], compile);
 
     expect(plan.result).toEqual({ skipped: [], ids: { "pending#1": `${FILE}:clip-2` }, unrolled: [`${FILE}:clip`] });
+    expect(compile).toHaveBeenCalledTimes(2);
     const texts = compile.mock.calls[0]![0];
     expect([...texts.keys()]).toEqual([FILE]);
     expect(texts.get(FILE)).toContain(`<video id="clip-2" src="b.mp4" />`);
     expect(plan.code).toBe(`compiled ${texts.get(FILE)!.length}`);
+    // What every file says now, another one the list may come from included.
+    expect([...compile.mock.calls[1]![0].keys()]).toEqual([]);
+    expect(plan.current).toBe("compiled from disk");
     expect(await read()).toBe(TEXT);
     expect(onWrite).not.toHaveBeenCalled();
   });
@@ -66,7 +70,7 @@ describe("a planned write", () => {
     let planned = "";
 
     const plan = await planWrite({ dir, lineage }, [UNROLL], async (texts) => {
-      planned = texts.get(FILE)!;
+      planned = texts.get(FILE) ?? planned;
       return { ok: true, code: "" };
     });
 
@@ -89,11 +93,15 @@ describe("a planned write", () => {
     expect(compile).not.toHaveBeenCalled();
   });
 
-  it("says why the file it would leave does not compile", async () => {
-    const plan = await planWrite({ dir }, [UNROLL], async () => ({ ok: false, error: "Unexpected token" }));
+  it.each([
+    ["the file it would leave", (texts: ReadonlyMap<string, string>) => texts.size > 0],
+    ["the project as it is", (texts: ReadonlyMap<string, string>) => texts.size === 0],
+  ])("says why %s does not compile", async (_, failing) => {
+    const plan = await planWrite({ dir }, [UNROLL], async (texts) => (failing(texts) ? { ok: false, error: "Unexpected token" } : { ok: true, code: "" }));
 
     expect(plan.result.unrolled).toEqual([`${FILE}:clip`]);
     expect(plan.code).toBeUndefined();
+    expect(plan.current).toBeUndefined();
     expect(plan.error).toBe("Unexpected token");
   });
 });

@@ -13,10 +13,11 @@
  *
  * Each item is written with the values it rendered, read off the canvas, so
  * however the list was computed the copies say what the canvas shows. Before
- * anything is written, main plans the write and compiles the file it would
- * leave, and that is held against the stage (see `stageDifference`): only a
- * file that renders what the canvas shows is written. A list that cannot be
- * spelled out is refused with the reason, and nothing is touched.
+ * anything is written, main plans the write and compiles the project as it
+ * would leave it and as it is, and both are held against the stage (see
+ * `stageDifference`): only a project that renders what the canvas shows, and
+ * goes on rendering it, is written. A list that cannot be spelled out is
+ * refused with the reason, and nothing is touched.
  */
 
 import { mapDecline, parseSource } from '@diffusionstudio/jsx';
@@ -50,7 +51,7 @@ export type SpellOutReason =
 	| 'declined'
 	/** The project reacts to signals, so the list could render itself again over the copies. */
 	| 'reactive'
-	/** The file changed since the canvas rendered it, or the list did while it was being written out. */
+	/** The project changed since the canvas rendered it, or the list did while it was being written out. */
 	| 'stale'
 	/** The file has the list in a way it cannot write out after all. */
 	| 'unsupported'
@@ -72,7 +73,7 @@ const MESSAGES: Record<SpellOutReason, string> = {
 	uneven: "Its items are not all made of the same elements, so the editor can't tell one from the next.",
 	declined: 'The file would not write it out earlier. Open the project again to try once more.',
 	reactive: 'The project reacts to signals (an @inspect value, the timeline), so the list could render itself again.',
-	stale: 'The file changed while it was being written out, so it was left as it is.',
+	stale: 'The project changed since the canvas showed it, so the list was left as it is.',
 	unsupported: "The file can't write this list out item by item.",
 	mismatch: 'Written out, the file would not show exactly what the canvas shows, so it was left as it is.',
 	failed: 'The file could not be written out.',
@@ -237,13 +238,19 @@ export async function spellOut(world: World, entity: Entity, host: SpellOutHost)
 	const declined = plan.result.declined?.[edit.source];
 	if (declined) return refusal(declined === 'stale' ? 'stale' : 'unsupported');
 	if (plan.result.error || plan.result.skipped.length || !plan.result.unrolled?.includes(edit.source)) return refusal('failed', plan.result.error);
-	if (plan.code === undefined) return refusal('failed', plan.error);
+	if (plan.code === undefined || plan.current === undefined) return refusal('failed', plan.error);
 
 	// The canvas went on while main planned: an agent's edit, made in place,
 	// can have changed the items since.
 	const now = gather(world, entity);
 	if (!('stamp' in now)) return now;
 	if (!sameItems(now, gathered)) return refusal('stale');
+	// Or it has not caught up yet. The write holds the file the list is in
+	// against the one the canvas compiled, but the items can come from another
+	// (a list imported from its own module): one an agent changed is written
+	// over by what the canvas shows unless the project, as it is, shows that.
+	const behind = stageDifference(world, plan.current, new Map());
+	if (behind) return refusal('stale', behind);
 
 	// The stage as the file will name it: each copy under the name the write gives it.
 	const rename = new Map<Entity, string>();

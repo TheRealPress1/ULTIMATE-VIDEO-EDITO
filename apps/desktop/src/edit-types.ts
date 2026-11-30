@@ -164,13 +164,15 @@ export type CompileResult =
 
 /**
  * What a write would come to, without its being made (see `planWrite`): the
- * result it would answer with, and the project compiled as the write would
- * leave it (`code`), or why that compile failed (`error`). Neither when the
- * write would fail or change nothing.
+ * result it would answer with, the project compiled as the write would leave
+ * it (`code`) and as its files are now (`current`), or why one of those
+ * compiles failed (`error`). None when the write would fail or change
+ * nothing.
  */
 export interface WritePlan {
   result: WriteResult;
   code?: string;
+  current?: string;
   error?: string;
 }
 

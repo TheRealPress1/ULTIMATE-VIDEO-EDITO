@@ -16,8 +16,12 @@ import type { CompileResult, SourceContext, SourceEdit, WritePlan } from "./edit
  * Plans `edits` against the project `context` names, as a strict write would
  * make them, and compiles the files the plan changes as the plan has them
  * (`compile`, given the new texts by project-relative path; nothing on disk
- * changes). The lineage is only read: a text no write left in the file
- * vouches for nothing (see `WriteLineage`).
+ * changes). The project is compiled as it is too, with no texts: a stamp
+ * holds a write against the file it was compiled from, but what that file
+ * renders can come from any file of the project (a list imported from
+ * another), and the canvas has to know the project still renders what it
+ * shows before it trusts the plan. The lineage is only read: a text no write
+ * left in the file vouches for nothing (see `WriteLineage`).
  */
 export async function planWrite(
   context: SourceContext,
@@ -37,6 +41,8 @@ export async function planWrite(
   }, edits);
   if (result.error || !texts.size) return { result };
 
-  const compiled = await compile(texts);
-  return compiled.ok ? { result, code: compiled.code } : { result, error: compiled.error };
+  const [planned, current] = await Promise.all([compile(texts), compile(new Map())]);
+  if (!planned.ok) return { result, error: planned.error };
+  if (!current.ok) return { result, error: current.error };
+  return { result, code: planned.code, current: current.code };
 }
