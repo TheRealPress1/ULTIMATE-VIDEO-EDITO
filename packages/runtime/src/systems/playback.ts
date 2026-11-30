@@ -18,7 +18,7 @@ import {
 	AudioPlayback, Computed,
 	AudioDecoderHandle, AudioBusHandle, CaptionDecoderHandle, Host,
 	Mode, Silent, FrameRate, Time, AudioEngine, FramePromises, Tickers,
-	Root,
+	Root, Active,
 } from '../traits';
 import { audibleWhileSoloed } from '../queries/audible';
 import { getMaskContainers, getParentNode } from '../queries/hierarchy';
@@ -27,7 +27,7 @@ import { clamp } from '../math/common';
 import { getTransitionWindow } from '../utils/transition';
 import {
 	resolveAudioDecoder, resolveCaptionDecoder, resolveImageDecoder,
-	resolveShaderHost, resolveVideoDecoder,
+	resolveShaderHost, resolveVideoDecoder, VideoBuffer,
 } from '../media';
 import { whenHtmlReady } from '../media/html';
 import { AudioBus } from '../media/audio-bus';
@@ -145,6 +145,12 @@ function forwardVideoDecoder(world: World, scene: Entity, entity: Entity, fill: 
 
 	const decoder = resolveVideoDecoder(world, fill);
 	if (!decoder) return;
+
+	// Paused on a clip of the scene the program monitor shows, its frame is the one being looked
+	// at: exact, and at full resolution. The Board's other scenes, drawn small, keep to the tiles.
+	if (decoder instanceof VideoBuffer) {
+		decoder.setStill(computed.visibility[eid] === 1 && scene.has(Active) && store(world, Playback).playing[scene.id()] !== true);
+	}
 
 	if (computed.visibility[eid] === 1 || warmupDecoder) {
 		const seekFrame = clamp(localFrame, source.in, source.out);

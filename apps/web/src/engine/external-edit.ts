@@ -418,6 +418,24 @@ function reconcile(world: World, editor: DocumentEditor, before: Composition, af
 }
 
 /**
+ * Whether the stage holds what `code` says, element for element. A mount of
+ * `code` then puts up the same elements under the same stamps, so what the
+ * history recorded against this stage still names them: a mount at a new
+ * frame rate keeps it. False for anything this cannot read (a loop, a
+ * project that reacts to signals, an element the file has yet to name).
+ */
+export function stageSays(world: World, code: string): boolean {
+	try {
+		const now = readStage(world);
+		const want = recordComposition(code);
+		return now.background === want.background && difference(now.scenes, want.scenes, '') === undefined;
+	} catch (error) {
+		if (!(error instanceof Refusal)) console.warn('[projects] could not compare the stage with the file:', error);
+		return false;
+	}
+}
+
+/**
  * Brings the project mounted in `world` up to date with `code`, a compile of
  * its file that someone else changed, if that can be done in place. `live` is
  * the mount that put the project on the stage. When it says `applied: false`

@@ -4,12 +4,30 @@
 
 import { ALL_FORMATS, BlobSource, Input } from "mediabunny";
 import { getAssetFile } from "@diffusionstudio/runtime";
-import { assetName } from "@diffusionstudio/assets";
+import { assetName, fractionText, isHdrTransfer, scanVideoTrack, startTimecode } from "@diffusionstudio/assets";
 import { resolveAsset } from "../lib/assets";
 
+import type { InputVideoTrack } from "mediabunny";
 import type { ToolHandler } from "../handler";
 
 const PROBE_SAMPLE_PACKETS = 200;
+
+/**
+ * The colour a video track's container records, and whether it is HDR;
+ * nothing it does not. HDR is the transfer, PQ or HLG: mediabunny's own flag
+ * also says so of wide-gamut SDR (Display P3, BT.2020 at a BT.709 transfer),
+ * which is shown and exported as it is.
+ */
+async function colorOf(track: InputVideoTrack) {
+  const color = await track.getColorSpace().catch(() => null);
+  return {
+    ...(color?.primaries && { colorPrimaries: color.primaries }),
+    ...(color?.transfer && { colorTransfer: color.transfer }),
+    ...(color?.matrix && { colorMatrix: color.matrix }),
+    ...(typeof color?.fullRange === "boolean" && { fullRange: color.fullRange }),
+    hdr: isHdrTransfer(color?.transfer),
+  };
+}
 
 export const probe: ToolHandler<"probe"> = async ({ path }, ctx) => {
   const asset = await resolveAsset(ctx, path);
@@ -29,12 +47,16 @@ export const probe: ToolHandler<"probe"> = async ({ path }, ctx) => {
     const format = await input.getFormat();
     const mimeType = await input.getMimeType();
     const duration = await input.computeDuration();
+    const timecode = await startTimecode(blob, input).catch(() => null);
     const { images, ...tags } = await input.getMetadataTags();
     delete tags.raw;
 
     const tracks = [];
     for (const track of await input.getTracks()) {
-      const stats = await track.computePacketStats(PROBE_SAMPLE_PACKETS);
+      // A video's rate is read from the container's timing over every frame,
+      // not estimated from a leading sample: a timeline is set to it.
+      const scan = track.isVideoTrack() ? await scanVideoTrack(track) : null;
+      const stats = scan?.stats ?? await track.computePacketStats(PROBE_SAMPLE_PACKETS);
       tracks.push({
         id: track.id,
         type: track.type,
@@ -49,6 +71,12 @@ export const probe: ToolHandler<"probe"> = async ({ path }, ctx) => {
           displayWidth: track.displayWidth,
           displayHeight: track.displayHeight,
           rotation: track.rotation,
+          ...(scan?.timing && {
+            frameRate: fractionText(scan.timing.rate),
+            fps: scan.timing.rate.num / scan.timing.rate.den,
+            variableFrameRate: scan.timing.variable,
+          }),
+          ...(await colorOf(track)),
         }),
         ...(track.isAudioTrack() && {
           sampleRate: track.sampleRate,
@@ -62,6 +90,7 @@ export const probe: ToolHandler<"probe"> = async ({ path }, ctx) => {
       format: format.name,
       mimeType,
       duration,
+      ...(timecode && { timecode }),
       tags: { ...tags, ...(images?.length && { attachedImages: images.length }) },
       tracks,
     };

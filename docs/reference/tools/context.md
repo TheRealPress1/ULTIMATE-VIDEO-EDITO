@@ -1,6 +1,6 @@
 # context
 
-Report the current app context: the folder new projects are created in (always reported), where the user is (the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds.
+Report the current app context: the folder new projects are created in (always reported), where the user is (the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, its frame rate (what `"45f"` counts in), the registered font families, and the background jobs the app holds.
 
 | | |
 | --- | --- |
@@ -26,6 +26,12 @@ One JSON object:
   view:         "canvas" | "editor" | null;   // where the user is: the project's planning Canvas, the editor (Edit or Board), or neither
   projectDir:   string | null;   // absolute open project folder — on its Canvas or in the editor; null when none is open
   currentTime:  number | null;   // playhead in the active scene, in seconds; null if no scene is active
+  frameRate: {                   // the project's frame rate, the timeline's grid; null with no editor open
+    value:     number | string;  // as package.json's diffusion.frameRate spells it: 24, "24000/1001"
+    fps:       number;           // frames a second: what "45f" counts in the JSX and in tool calls
+    dropFrame: boolean;          // the editor's timecode is drop-frame (HH:MM:SS;FF), at 29.97 and 59.94
+    set:       boolean;          // false when the project names no rate and plays at the default 30
+  } | null;
   fontFamilies: string[];        // families registered in the running world, valid as `fontFamily`
   jobs: Array<{                  // background jobs, running ones first (at most 20)
     id:        string;           // poll with job (segment) or analyze action status (analyze)
@@ -52,6 +58,8 @@ The user can also open the Canvas from the editor's Canvas tab. The editor then 
 `rootDir` is reported whether or not a project is open — it is where a caller with nothing open goes to find one. It is not where the app creates projects: a new project starts as a draft in the app's own folder, and moves when the user saves it (⌘S), which also makes its parent the new `rootDir`.
 
 `currentTime` is local to the active scene, the same origin a clip's `start` and `end` are placed against, and in the same unit.
+
+`frameRate` is the project's timebase: every time lands on its nearest frame, `"45f"` in the JSX and in a tool call counts its frames, and the editor's timecode counts at it. It comes from `diffusion.frameRate` in the project's `package.json` (see [timing.md](../jsx/timing.md#frame-rate)); with none set the project plays at 30, and the first video put on an empty project sets it to that video's rate. Write times in seconds where you can, and count frames with `fps`.
 
 `projectDir` is the folder the app is editing, which is not necessarily the one a command was run from: check it before writing to source files.
 

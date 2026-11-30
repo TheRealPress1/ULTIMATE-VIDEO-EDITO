@@ -24,7 +24,7 @@ export const grab = defineTool({
         .array(Time)
         .optional()
         .describe(
-          'timestamps to grab — seconds ("1.5"), frames ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame before it (default: [0])',
+          'timestamps to grab — seconds ("1.5"), frames at the project\'s rate ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame of that rate before it (default: [0])',
         ),
       count: z
         .int()

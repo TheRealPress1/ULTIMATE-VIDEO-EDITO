@@ -16,6 +16,7 @@ import type { Entity } from 'koota';
 import type { GradientHandle } from './gradient-tool';
 import type { PathPart, PenVertex } from './path-tool';
 import type { ObjectMaskMode, ObjectMaskOp } from './object-mask/store';
+import type { PlaybackMeterReading } from './playback-meter';
 import type { ProjectConfig as ProjectConfigStore } from './project-config';
 
 export type PointerPhase = 'pressed' | 'lifted';
@@ -156,3 +157,14 @@ export const AssetSelection = trait({ ids: () => [] as string[], folders: () => 
  * like Library: the values are its own reactive state.
  */
 export const ProjectConfig = trait(() => null as ProjectConfigStore | null);
+
+/**
+ * The dropped-frame meter beside Fit in the monitor bar, as it is drawn (see
+ * `./playback-meter`). The engine loop counts and puts it up; the light only
+ * reads it.
+ */
+export const DroppedFrames = trait({
+	tone: 'quiet' as PlaybackMeterReading['tone'],
+	count: 0,
+	tooltip: '',
+});

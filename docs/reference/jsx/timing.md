@@ -22,7 +22,7 @@ Times are **parent-relative**: a clip inside a [`<group>`](./group.md) or a [`<s
 - Instead of setting `start`, a media node can derive its placement from another node's audio with `syncTo` (see [audio-sync.md](./audio-sync.md)).
 - **Containers span their children.** A `<group>` or a `<sequence>` with no `end` of its own begins where its earliest child begins and ends where its last one ends, and follows them as they move. Give it an `end` and it trims them instead.
 - **A media node with no timing fits its natural duration** at `start` 0.
-- **A sourceless node with no `end` gets a fixed 16-second duration** — as does a still image, which has no duration of its own, and an empty container, which has nothing to span.
+- **A sourceless node with no `end` gets a fixed 16-second duration**, at any frame rate — as does a still image, which has no duration of its own, and an empty container, which has nothing to span.
 - A [`<sequence>`](./sequences.md) does not position its children for you: give each an explicit `start` (the next clip's `start` is the previous clip's end).
 
 > Examples:
@@ -53,13 +53,31 @@ Audio is retimed with the picture. Everything the node holds — its children, i
 type Time = number | `${number}f` | `${string}:${string}`;
 ```
 
-The canonical internal unit is frames at **30 fps**; all formats are converted on import. All values may be negative.
+Every format is converted on import to frames at the project's [frame rate](#frame-rate). All values may be negative.
 
 | Format | Example | Meaning |
 | ------ | ------- | ------- |
 | `number` | `2.2` | Seconds (may be fractional). |
-| `"${number}f"` | `"-30f"` | Frames. |
+| `"${number}f"` | `"-30f"` | Frames at the project's frame rate: `"48f"` is 2 s at 24 fps and 1.6 s at 30. |
 | `"MM:SS"` | `"02:30"` | Minutes and seconds. |
 | `"HH:MM:SS"` | `"01:02:30"` | Hours, minutes, seconds. |
 
-CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats. Times in command **output** are plain seconds.
+Write times in seconds unless you mean a count of frames: seconds keep their length at any rate, while `"12f"` is 0.5 s at 24 fps and 0.2 s at 60.
+
+Tool calls and CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats, and `"45f"` there counts at the frame rate of the project the app has open, as in its JSX (at 30 with none open). Times in command **output** are plain seconds.
+
+## Frame rate
+
+A project has one frame rate, set in its `package.json` as `diffusion.frameRate`:
+
+```json
+{ "diffusion": { "frameRate": "24000/1001" } }
+```
+
+Write it as a fraction (`"24000/1001"`, `"30000/1001"`, `"60000/1001"`) or a number (`24`, `25`, `30`, `50`, `60`); `23.976`, `29.97` and `59.94` are read as the NTSC fractions they stand for. With no `frameRate` the project runs at **30 fps**. A value that is not a frame rate (a fraction written upside down like `"1001/24000"`, or a rate under 1 or over 1000 fps) is ignored, and the project runs at 30.
+
+The rate is the timeline's grid: every time lands on the nearest frame of it, and `"Nf"` counts its frames. The file keeps its times in seconds, so changing the rate moves each one to the nearest frame of the new rate; a time written in frames keeps its count instead, and moves with the rate (`"45f"` is 1.5 s at 30 and 1.875 s at 24). Timecode in the editor counts at this rate: `HH:MM:SS:FF`, or drop-frame `HH:MM:SS;FF` at 29.97 and 59.94. A scene's export settings can name another rate for the exported file.
+
+In the editor the rate is the **Timebase** in the inspector, shown with nothing selected: 23.976, 24, 25, 29.97, 30, 50, 59.94 or 60 fps. Picking one writes `diffusion.frameRate` and puts the project up again at it. With clips on the timeline it asks first, since their cuts snap to the nearest frame of the new rate, and names the clips timed in frames, which move; it refuses, naming them, while a clip shorter than a frame there would start and end on the same frame and disappear. Changing back puts every cut where it was, since the times in the file have not changed.
+
+A new project that names no rate takes it from the first video put on it, by hand or in the first scene an agent writes, once the video's file has been found: the standard rate the video's frames are timed at (within 0.1%), or the exact fraction its container times them at for any other rate, such as 48 fps. The editor says so ("Timeline set to 23.976 fps to match …") and offers to change it; undoing the edit that put the video on takes the rate back too, and the project is new again. A project that already has clips, or names a rate, is never retimed this way. Writing `diffusion.frameRate` by hand sets the rate outright, without the check for clips shorter than a frame: give every clip at least a frame of the new rate first. [`context`](../tools/context.md) reports the rate a project plays at.

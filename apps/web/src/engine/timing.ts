@@ -45,12 +45,13 @@ export type TimeProp = 'start' | 'end' | 'sourceIn' | 'sourceOut';
  */
 export function authoredTime(world: World, entity: Entity, name: TimeProp): number | undefined {
 	const value = entity.get(Host)?.props[name];
+	const fps = world.get(FrameRate)?.value ?? 30;
 	const seconds = typeof value === 'number' || typeof value === 'string'
-		? parseTime(value as Time | string)
+		? parseTime(value as Time | string, fps)
 		: undefined;
 	if (seconds === undefined) return undefined;
 
-	return secondsToFrames(seconds, world.get(FrameRate)?.value ?? 30);
+	return secondsToFrames(seconds, fps);
 }
 
 /**

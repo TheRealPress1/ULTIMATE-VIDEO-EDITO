@@ -264,7 +264,7 @@ export async function applyReferenceStyle(
   // Validate full-frame geometry only for the operation that actually needs it.
   const layout = planReferenceStyle(tree, [], reference.profile, fps, options);
   const resized = layout.width !== (tree.props.width ?? 1920) || layout.height !== (tree.props.height ?? 1080);
-  const videos = resized ? collectReframeVideos(tree, (p) => assets.get(p)) : [];
+  const videos = resized ? collectReframeVideos(tree, (p) => assets.get(p), { fps }) : [];
   const plan = resized ? planReferenceStyle(tree, videos, reference.profile, fps, options) : layout;
   const listing = await mainBridge.call(MAIN_CHANNELS.PROJECTS_VERSIONS, {
     dir,

@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { assetSystem, renderSystem, transformSystem, playbackSystem, motionSystem, AudioEngine, createRuntimeWorld, Geometry, RenderSurface, Time, ChildOf, syncInteractiveState } from '@diffusionstudio/runtime';
+import { assetSystem, renderSystem, transformSystem, playbackSystem, motionSystem, AudioEngine, createRuntimeWorld, Geometry, RenderSurface, Time, ChildOf, syncInteractiveState, Computed, Playback, frameRateOf, frameRateValue, getActiveEntity, takePreviewPaints } from '@diffusionstudio/runtime';
 import { hudSystem } from './hud';
 import { createSignal, type Accessor, type Setter } from 'solid-js';
-import { AssetSelection, DrawTool, GradientTool, Hud, Keys, MODIFIER_KEYS, ObjectMaskTool, PathEditor, Pointer, PointerEvents, ProjectConfig, SnapLines } from './traits';
+import { AssetSelection, DrawTool, DroppedFrames, GradientTool, Hud, Keys, MODIFIER_KEYS, ObjectMaskTool, PathEditor, Pointer, PointerEvents, ProjectConfig, SnapLines } from './traits';
+import { IDLE_PLAYBACK_METER, IDLE_PLAYBACK_METER_READING, describePlaybackMeter, shouldPublishReading, stepPlaybackMeter } from './playback-meter';
 import { inputSystem } from './input/input-system';
 import { keyOf } from './input/key';
 import { engineInputSuspended } from './input/suspend';
@@ -43,6 +44,10 @@ class Engine {
 	private unsubscribeNativeHistory?: () => void;
 	private interactiveDirty = true;
 
+	/** The dropped-frame meter's count, and when its light was last put up (see `samplePlayback`). */
+	private meter = IDLE_PLAYBACK_METER;
+	private meterShownAt = 0;
+
 	public running: Accessor<boolean>;
 	private setRunning: Setter<boolean>;
 
@@ -56,7 +61,7 @@ class Engine {
 
 	public constructor(projectId: string, options: EngineOptions = {}) {
 		this.world = createRuntimeWorld(projectId);
-		this.world.add(Pointer, Keys, SnapLines, Hud, ObjectMaskTool, GradientTool, DrawTool, PathEditor, PointerEvents, AssetSelection, ProjectConfig, TimelineSurface, TimelineTool, Snapping({ value: storedSnapping() }));
+		this.world.add(Pointer, Keys, SnapLines, Hud, ObjectMaskTool, GradientTool, DrawTool, PathEditor, PointerEvents, AssetSelection, ProjectConfig, TimelineSurface, TimelineTool, Snapping({ value: storedSnapping() }), DroppedFrames(IDLE_PLAYBACK_METER_READING));
 
 		this.unsubscribe.push(
 			this.world.onAdd(ChildOf('*'), () => (this.interactiveDirty = true)),
@@ -203,6 +208,7 @@ class Engine {
 		}
 
 		this.runSystems();
+		this.samplePlayback(delta, timestamp);
 		this.setFrame((count) => count + 1);
 
 		const keys = this.world.get(Keys);
@@ -210,6 +216,32 @@ class Engine {
 		keys?.lifted.clear();
 
 		this.rafId = requestAnimationFrame(this.loop);
+	}
+
+	/**
+	 * Tells the dropped-frame meter what the tick played and what the preview
+	 * painted for it, and puts its light up when that changed.
+	 */
+	private samplePlayback(deltaMs: number, now: number): void {
+		const scene = getActiveEntity(this.world);
+		const playback = scene?.get(Playback);
+		const paints = takePreviewPaints();
+
+		this.meter = stepPlaybackMeter(this.meter, {
+			playing: playback?.playing === true,
+			speed: playback?.speed || 1,
+			frame: scene?.get(Computed)?.localTime ?? 0,
+			fps: frameRateValue(frameRateOf(this.world)),
+			deltaMs,
+			late: paints.late > 0,
+			decodeMs: paints.decodeMs,
+		});
+
+		const next = describePlaybackMeter(this.meter);
+		if (shouldPublishReading(this.world.get(DroppedFrames)!, next, now - this.meterShownAt)) {
+			this.world.set(DroppedFrames, next);
+			this.meterShownAt = now;
+		}
 	}
 
 	private resize(): void {

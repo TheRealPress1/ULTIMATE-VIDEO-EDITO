@@ -19,7 +19,9 @@
  *
  * The history is cleared whenever a bundle is (re)mounted: a mount comes
  * from the file, and edits recorded against a document that is gone cannot
- * be replayed against the one that replaced it.
+ * be replayed against the one that replaced it. Except when the stage it
+ * replaces said what the file says, and only the frame rate is new: the
+ * same elements come back under the same stamps (see editor.tsx).
  */
 
 import { Source, getEntityChildren } from '@diffusionstudio/runtime';
@@ -135,7 +137,24 @@ interface VariableOp {
 	after: InspectValue;
 }
 
-type HistoryOp = PropOp | TextOp | InsertOp | RemoveOp | MoveOp | VariableOp;
+/**
+ * What an edit set off outside the document, which undoing the edit takes back
+ * and redoing it does again: the frame rate a new project takes from the
+ * first video put on it (see `FrameRateAdoption`). `key` names it, so setting
+ * it off again in the same step replaces it rather than doing it twice.
+ */
+export interface SideEffect {
+	key: string;
+	undo(): void;
+	redo(): void;
+}
+
+interface EffectOp {
+	kind: 'effect';
+	effect: SideEffect;
+}
+
+type HistoryOp = PropOp | TextOp | InsertOp | RemoveOp | MoveOp | VariableOp | EffectOp;
 
 /**
  * The identity a sliding op coalesces on: the same prop of the same element,
@@ -268,6 +287,20 @@ export class EditHistory {
 		this.open = aside?.open ?? null;
 		this.holders = aside?.holders ?? new Set();
 		this.changed();
+	}
+
+	/**
+	 * Makes `effect` part of the step that put the element stamped `source` on
+	 * the stage: the one open now, or the latest one that inserted it. False,
+	 * and nothing is kept, when no step did (the element came with a mount).
+	 */
+	public attach(source: string, effect: SideEffect): boolean {
+		const steps = [...(this.open ? [this.open] : []), ...[...this.undos].reverse()];
+		const step = steps.find((transaction) => transaction.ops.some((op) => op.kind === 'insert' && op.node.source === source));
+		if (!step) return false;
+		step.ops = step.ops.filter((op) => op.kind !== 'effect' || op.effect.key !== effect.key);
+		step.ops.push({ kind: 'effect', effect });
+		return true;
 	}
 
 	/**
@@ -561,6 +594,10 @@ export class EditHistory {
 				this.editor.editVariable(op.file, op.name, op.before);
 				return;
 			}
+			case 'effect': {
+				op.effect.undo();
+				return;
+			}
 		}
 	}
 
@@ -595,6 +632,10 @@ export class EditHistory {
 			}
 			case 'variable': {
 				this.editor.editVariable(op.file, op.name, op.after);
+				return;
+			}
+			case 'effect': {
+				op.effect.redo();
 				return;
 			}
 		}

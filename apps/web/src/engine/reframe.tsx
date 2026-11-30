@@ -81,7 +81,7 @@ export async function createReframeVariants(world: World, dir: string, sourceSce
 		assets.set(path, saved);
 		sourceStats.set(path, { size: stat.size, mtime: stat.mtime });
 	}
-	const collected = collectReframeVideos(snapshot, (path) => assets.get(path), { replaceCrop: options.mode === 'speakers' });
+	const collected = collectReframeVideos(snapshot, (path) => assets.get(path), { replaceCrop: options.mode === 'speakers', fps });
 	let videos = collected;
 	let sceneEnd: number | undefined;
 	const timingSignature = (items: readonly ReframeVideo[], end: number | undefined) => JSON.stringify([end, items.map(({ key, start, end, timeline }) => ({ key, start, end, timeline }))]);

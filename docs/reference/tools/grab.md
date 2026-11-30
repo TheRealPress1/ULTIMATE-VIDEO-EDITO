@@ -13,7 +13,7 @@ Decode frames of a video file and write them as PNGs (local render, no credits).
 | Field | Type | CLI | Description |
 | --- | --- | --- | --- |
 | `path` | `string`, required | `<path>` | absolute file path or URL (works with or without an open project), or a library path like `b-roll/clip.mp4` (needs an open project) |
-| `times` | `Time[]` | `-t, --times <time...>` | timestamps to grab — seconds ("1.5"), frames ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame before it (default: [0]) |
+| `times` | `Time[]` | `-t, --times <time...>` | timestamps to grab — seconds ("1.5"), frames at the project's rate ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame of that rate before it (default: [0]) |
 | `count` | `integer` | `-c, --count <n>` | instead of times, grab this many frames evenly spaced across the clip (or across the start/end window) |
 | `auto` | `boolean` | `-a, --auto` | scan the clip at 2fps and keep a frame each time the footage settles into a new visual state (transitions are waited out, so picks stay sharp); returns at most count frames (default cap: 30), static footage like screen recordings returns far fewer; requires WebGPU |
 | `start` | `Time` | `-s, --start <time>` | with count or auto, start of the window to sample (default: 0) |
@@ -40,7 +40,7 @@ With `separate`, frames keep their own resolution and alpha, and each file is na
 
 ## Timecodes
 
-Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone. (The rulers [`filmstrip`](./filmstrip.md) and [`waveform`](./waveform.md) draw stay on fixed-width `HH:MM:SS:FF`, so their ticks line up.)
+Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone. The seconds are the clock's at every rate, so a stamp is a time to pass back: at 23.976 too, where the editor's non-drop timecode runs 0.1% behind them (an hour in, it reads `00:59:56:10`). (The rulers [`filmstrip`](./filmstrip.md) and [`waveform`](./waveform.md) draw stay on fixed-width `HH:MM:SS:FF`, so their ticks line up.)
 
 ## Layout
 

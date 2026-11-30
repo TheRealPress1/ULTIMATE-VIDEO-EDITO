@@ -2,63 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { secondsToFrames } from "@diffusionstudio/runtime";
-
-export const RULER_INTERVALS = [
-  {
-    numerator: secondsToFrames(600),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(300),
-    denominator: 5,
-  },
-  {
-    numerator: secondsToFrames(120),
-    denominator: 4,
-  },
-  {
-    numerator: secondsToFrames(60),
-    denominator: 6,
-  },
-  {
-    numerator: secondsToFrames(30),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(10),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(5),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(3),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(2),
-    denominator: 10,
-  },
-  {
-    numerator: secondsToFrames(1),
-    denominator: 10,
-  },
-  {
-    numerator: 15,
-    denominator: 5,
-  },
-  {
-    numerator: 10,
-    denominator: 10,
-  },
-  {
-    numerator: 5,
-    denominator: 5,
-  },
-];
-
 // window.getComputedStyle(document.body).getPropertyValue('--background')
 
 export const COLORS = {

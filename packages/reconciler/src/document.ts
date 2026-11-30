@@ -397,12 +397,13 @@ function toNumber(value: unknown) {
 	return Number.isFinite(number) ? number : undefined;
 }
 
-function toSeconds(value: unknown): number | undefined {
+/** A time prop in seconds; a frame count ("12f") counts at `fps`, the project's rate. */
+function toSeconds(value: unknown, fps: number): number | undefined {
 	if (typeof value !== 'number' && typeof value !== 'string') {
 		return undefined;
 	}
 
-	return parseTime(value);
+	return parseTime(value, fps);
 }
 
 export class RuntimeDocument implements ProjectDocument<SceneNode> {
@@ -915,7 +916,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 			}
 			case 'playhead': {
 				if (!entity.has(Scene)) return;
-				const seconds = toSeconds(value);
+				const seconds = this.toSeconds(value);
 				if (seconds !== undefined) {
 					setPlayhead(this.world, entity, this.toFrames(seconds));
 				}
@@ -1154,7 +1155,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 					entity.set(Transition, { type: type ?? TransitionType.DISSOLVE });
 				}
 				if ('duration' in spec) {
-					entity.set(Transition, { duration: this.toFrames(toSeconds(spec.duration) ?? 1) });
+					entity.set(Transition, { duration: this.toFrames(this.toSeconds(spec.duration) ?? 1) });
 				}
 				return;
 			}
@@ -1254,7 +1255,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 			case 'duration':
 			case 'delay': {
 				if (!entity.has(Animation)) return;
-				const seconds = toSeconds(value);
+				const seconds = this.toSeconds(value);
 				entity.set(Animation, { [name]: this.toFrames(seconds ?? (name === 'duration' ? 1 : 0)) });
 				return;
 			}
@@ -1278,7 +1279,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 			case 'time': {
 				// A keyframe's is source-local and a marker's the scene's; both are
 				// written in seconds and held in frames.
-				const frames = this.toFrames(toSeconds(value) ?? 0);
+				const frames = this.toFrames(this.toSeconds(value) ?? 0);
 				if (entity.has(Keyframe)) entity.set(Keyframe, { time: frames });
 				else if (entity.has(Marker)) entity.set(Marker, { time: frames });
 				return;
@@ -1307,7 +1308,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 				if (entity.has(Mask)) {
 					// A mask's frames start at this source time of its parent.
 					if (name === 'sourceIn') {
-						entity.set(Mask, { offset: this.toFrames(toSeconds(value) ?? 0) })
+						entity.set(Mask, { offset: this.toFrames(this.toSeconds(value) ?? 0) })
 					};
 					return;
 				}
@@ -1555,7 +1556,7 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 			case 'workarea': {
 				// Two times or none: a half-authored range says nothing, and
 				// `false` is what the editor writes to take the brackets off.
-				const range = Array.isArray(value) ? value.map(toSeconds) : [];
+				const range = Array.isArray(value) ? value.map((item) => this.toSeconds(item)) : [];
 				const [start, end] = range;
 				if (range.length !== 2 || start === undefined || end === undefined) {
 					entity.remove(Workarea);
@@ -1592,6 +1593,11 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 		return secondsToFrames(seconds, this.world.get(FrameRate)?.value ?? 30);
 	}
 
+	/** An authored time in seconds, a frame count read as frames of this project. */
+	private toSeconds(value: unknown): number | undefined {
+		return toSeconds(value, this.world.get(FrameRate)?.value ?? 30);
+	}
+
 	/**
 	 * Reconciles the authored time props (`start`/`end`/`sourceIn`/`sourceOut`,
 	 * the copy this node holds) into the runtime's own vocabulary, Delay and
@@ -1611,10 +1617,10 @@ export class RuntimeDocument implements ProjectDocument<SceneNode> {
 		const { entity, props } = node;
 
 		const rate = toNumber(props.playbackRate) || 1;
-		const start = toSeconds(props.start);
-		const end = toSeconds(props.end);
-		const sourceIn = toSeconds(props.sourceIn);
-		const sourceOut = toSeconds(props.sourceOut);
+		const start = this.toSeconds(props.start);
+		const end = this.toSeconds(props.end);
+		const sourceIn = this.toSeconds(props.sourceIn);
+		const sourceOut = this.toSeconds(props.sourceOut);
 
 		const startFrames = start === undefined ? 0 : this.toFrames(start);
 		const sourceInFrames = sourceIn === undefined ? 0 : this.toFrames(sourceIn);

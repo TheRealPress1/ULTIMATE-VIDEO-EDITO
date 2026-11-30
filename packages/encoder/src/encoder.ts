@@ -26,6 +26,7 @@ import { TargetBuffer } from './buffer';
 import { assertExportSources, prepareExportSources } from './preflight';
 import { createOutputFormat } from './format';
 import { computeOutputSize, createRenderEventDetail } from './utils';
+import { exportFrameCount, exportSampleCount, frameTimestamp, leadingSamples, videoTrackMetadata } from './timing';
 
 import type { Entity, World } from 'koota';
 import type { EncoderConfig } from './interfaces';
@@ -81,7 +82,6 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 		: sceneEnd;
 
 	const playheadStartSeconds = framesToSeconds(workareaStart, frameRate);
-	const duration = framesToSeconds(workareaEnd - workareaStart, frameRate);
 
 	// Before the two below read them: ogg is an audio container, so asking for
 	// one is asking for the audio alone — and with `videoEnabled` derived
@@ -103,6 +103,10 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 	const resolution = config.video?.resolution ?? 1080;
 	const { scale, width, height } = computeOutputSize(sceneWidth, sceneHeight, resolution);
 	const frameDuration = 1 / frameRate;
+	// Both counted from the span in frames, so the sound lasts exactly as long
+	// as the picture: see `exportFrameCount`.
+	const totalFrames = exportFrameCount(workareaEnd - workareaStart);
+	const totalSamples = exportSampleCount(workareaEnd - workareaStart, frameRate, sampleRate);
 	await prepareExportSources(world, scene, { start: workareaStart, end: workareaEnd, video: videoEnabled, audio: audioEnabled });
 	world.set(Mode, { value: videoEnabled ? 'offline-video' : 'offline-audio' });
 	if (!audioEnabled) world.add(Silent);
@@ -128,7 +132,7 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 
 	const offlineAudioCtx = new OfflineAudioContext(
 		numberOfChannels,
-		Math.ceil(duration * sampleRate),
+		totalSamples,
 		sampleRate,
 	);
 	world.set(AudioEngine, { context: offlineAudioCtx });
@@ -179,7 +183,7 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 	}
 
 	if (videoEnabled) {
-		output.addVideoTrack(videoSource);
+		output.addVideoTrack(videoSource, videoTrackMetadata(frameRate));
 	}
 
 	// Audio worklet streams render-quantum chunks back to the main thread so
@@ -221,13 +225,18 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 			return;
 		}
 
-		const planarBuffer = event.data as Float32Array;
+		const rendered = event.data as Float32Array;
 
-		if (planarBuffer.length === 0) {
+		if (rendered.length === 0) {
 			allAudioReceived.resolve();
 			return;
 		}
 
+		// The worklet hands over whole render quanta, and the last one reaches
+		// past the end of the export.
+		const remaining = totalSamples - sampleIndex;
+		if (remaining <= 0) return;
+		const planarBuffer = leadingSamples(rendered, numberOfChannels, remaining);
 		const sampleCount = planarBuffer.length / numberOfChannels;
 
 		const audioSample = new AudioSample({
@@ -254,7 +263,6 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 			await output.start();
 			const start = performance.now();
 			const startTime = start;
-			const totalFrames = Math.floor(duration * frameRate);
 
 			let audioRenderingDone = false;
 			let audioRenderingCompleted: Promise<AudioBuffer> | null = null;
@@ -273,7 +281,7 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 					return { type: 'canceled' };
 				}
 
-				const timestamp = frame * frameDuration;
+				const timestamp = frameTimestamp(frame, frameRate);
 				const playheadSeconds = playheadStartSeconds + timestamp;
 
 				// advancePlayhead is a no-op in offline mode; the encoder owns the
@@ -329,7 +337,7 @@ export async function createEncoder(world: World, config: EncoderConfig) {
 				Atomics.add(
 					sharedUint32Array,
 					0,
-					Math.ceil(duration * sampleRate) + sampleRate - lastAudioSampleCount,
+					totalSamples + sampleRate - lastAudioSampleCount,
 				);
 
 				await audioRenderingCompleted;

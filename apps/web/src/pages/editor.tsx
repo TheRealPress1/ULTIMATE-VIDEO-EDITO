@@ -15,7 +15,7 @@ import { Footage } from "@/components/sidebar-left/footage";
 import { MediaBrowser } from "@/components/sidebar-left/media-browser";
 import { Icon } from "@/components/ui/icon";
 import { useExport } from "@/context/export";
-import { assetSystem, getActiveEntity, transformSystem } from "@diffusionstudio/runtime";
+import { assetSystem, frameRateLabel, getActiveEntity, transformSystem } from "@diffusionstudio/runtime";
 import { beginEditorLoad } from '@/dapi/session';
 import { Timeline, Layers } from "@/components/timeline";
 import { TimelineTools } from '@/components/timeline/timeline-tools';
@@ -27,7 +27,6 @@ import { RULER_HEIGHT } from "@/engine/timeline";
 import { createEffect, onCleanup, untrack } from 'solid-js';
 import { toast } from 'somoto';
 import { useWorld } from '@diffusionstudio/koota-solid';
-import { mount } from '@diffusionstudio/reconciler';
 import { getDocumentEditor } from '@/engine/editor';
 import { applyExternalEdit } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
@@ -37,6 +36,8 @@ import { isCanvasFile } from '@/project-canvas/canvas-session-data';
 import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
+import { frameRateChanges, mountAtFrameRate, playheadTimes, restorePlayheads } from '@/engine/project-frame-rate';
+import { FrameRateAdoption, onMediaSettled, retimeKeepsHistory } from '@/engine/timebase';
 import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
 import { isCacheFile } from '@diffusionstudio/assets';
@@ -75,6 +76,12 @@ export function EditorPage() {
     if (projectTab() === "media") setMediaOpened(true);
   });
   onMount(() => setSidebarTab("chat"));
+
+  // The Timebase control is the inspector's with nothing selected.
+  const showTimebase = () => {
+    getDocumentEditor(world).clearSelection();
+    setInspectorOpen(true);
+  };
 
   const handleExport = () => {
     const scene = getActiveEntity(world);
@@ -157,6 +164,29 @@ export function EditorPage() {
     const library = attachLibrary(world, dir);
     // The project's own settings (package.json `diffusion`), next to the scene.
     const config = attachProjectConfig(world, dir, false);
+    // A new project takes its rate from the first video put on it, checked
+    // once a gesture is done: a drop of several clips is one change.
+    const adoption = new FrameRateAdoption({
+      rateSet: () => config.frameRateSet(),
+      rate: () => config.frameRate(),
+      adopt: ({ rate, name }) => void config.setFrameRate(rate).then(
+        () => toast(`Timeline set to ${frameRateLabel(rate)} fps to match ${name}`, { action: { label: 'Change', onClick: showTimebase } }),
+        (error: Error) => console.error('[projects] could not set the frame rate:', error)),
+      setRate: (rate) => config.setFrameRate(rate),
+    });
+    let adoptionQueued = false;
+    const checkAdoption = (): void => {
+      if (adoptionQueued) return;
+      adoptionQueued = true;
+      queueMicrotask(() => {
+        adoptionQueued = false;
+        if (!disposed) adoption.changed(world);
+      });
+    };
+    // A clip whose file is still being found says whether it is a video once it is.
+    const stopSettling = onMediaSettled(world, checkAdoption);
+    // The app writes the rate without the watcher hearing: the stage goes up again at it here.
+    const stopRetiming = config.onFrameRateSet(() => load());
 
     const unmount = (): void => {
       // Before the entities go: what the editor changed is still owed to the
@@ -172,26 +202,36 @@ export function EditorPage() {
       setInspectEntries(world, []);
     };
 
-    /** Puts `code` on the stage, unless it is what is there already. */
+    /** Puts `code` on the stage at the project's rate, unless it is what is there already. */
     const applyBundle = (code: string): void => {
-      if (code === mountedCode) return;
+      const rate = config.frameRate();
+      const retimed = frameRateChanges(world, rate);
+      if (code === mountedCode && !retimed) return;
 
       // An edit to the file is usually a small one: bring the stage up to date
       // where it stands, so playback, the selection and the undo history carry
-      // on. Only what that cannot do takes the stage down and puts it up again.
-      if (mounted && mountedCode !== undefined) {
+      // on. Only what that cannot do takes the stage down and puts it up again,
+      // and a new frame rate is such a change: the mount holds every time in
+      // frames of the old rate.
+      if (mounted && mountedCode !== undefined && !retimed) {
         const outcome = applyExternalEdit(world, mounted, code);
         if (outcome.applied) {
           mountedCode = code;
+          checkAdoption();
           console.debug(`[projects] updated the project in place (${outcome.changes} changes${outcome.undoable ? '' : ', not a step in the history'})`);
           return;
         }
         console.info('[projects] mounted the project again:', outcome.reason);
       }
 
+      // What was done before a new rate (the drop that set it) can still be undone at it.
+      const keepHistory = mounted !== undefined && retimeKeepsHistory(world, code, rate);
+      // A new rate puts the same cut up again, and its playheads stay on the instant they were on.
+      const playheads = retimed ? playheadTimes(world) : undefined;
       // The old render goes first: there is only one stage per world.
       unmount();
-      mounted = mount(code, world);
+      mounted = mountAtFrameRate(code, world, rate);
+      if (playheads) restorePlayheads(world, playheads);
       mountedCode = code;
       // The `@inspect` variables this mount declared, for the inspector.
       setInspectEntries(world, mounted.inspect);
@@ -199,7 +239,10 @@ export function EditorPage() {
       // from here on an edit in the editor can find its way back.
       writer = createEditWriter(dir, world);
       const editor = getDocumentEditor(world);
-      const stopWriting = editor.onWrite((edit) => writer?.push(edit));
+      const stopWriting = editor.onWrite((edit) => {
+        writer?.push(edit);
+        checkAdoption();
+      });
       const stopRefusing = editor.onRefuse((reason) => {
         const now = Date.now();
         if (now - lastRefusal[reason] < 3000) return;
@@ -209,8 +252,9 @@ export function EditorPage() {
       });
       unlisten = () => { stopWriting(); stopRefusing(); };
       // A mount comes from the file: edits recorded against the document it
-      // replaced cannot be replayed against this one.
-      getEditHistory(world).reset();
+      // replaced cannot be replayed against this one, unless it said the same.
+      if (!keepHistory) getEditHistory(world).reset();
+      adoption.mounted(world);
     };
 
     const loadProject = async (): Promise<void> => {
@@ -314,6 +358,8 @@ export function EditorPage() {
       captureProjectCover(dir, engine.snapshot());
       refreshProject(dir);
       unwatch();
+      stopSettling();
+      stopRetiming();
       unmount();
       config.dispose();
       void library.dispose().catch((error) => console.error('Media library changes remain unsaved:', error));

@@ -10,8 +10,10 @@ vi.mock("@diffusionstudio/runtime", () => ({ Computed: {}, Fonts: {}, FrameRate:
 vi.mock("../local/jobs", () => ({ localJobRows: mocks.local }));
 vi.mock("./analyze", () => ({ analyzeJobRows: mocks.analyze }));
 
+import { FrameRate } from "@diffusionstudio/runtime/traits";
 import { context } from "./context";
 import { setCanvasSession } from "../canvas-session-slot";
+import { ProjectConfig } from "@/engine/traits";
 import type { ToolContext } from "../handler";
 
 describe("context jobs", () => {
@@ -62,5 +64,31 @@ describe("context view", () => {
     } finally {
       clear();
     }
+  });
+});
+
+describe("context frame rate", () => {
+  const signal = new AbortController().signal;
+  const editor = (traits: Map<unknown, unknown>) =>
+    ({ signal, session: () => ({ world: { get: (trait: unknown) => traits.get(trait) }, project: { dir: () => "/p" } }) }) as unknown as ToolContext;
+
+  it("reports the rate the project's frames count at, and whether its package.json sets it", async () => {
+    mocks.local.mockReturnValue([]);
+    mocks.analyze.mockReturnValue([]);
+    const film = editor(new Map<unknown, unknown>([
+      [FrameRate, { value: 24000 / 1001, num: 24000, den: 1001 }],
+      [ProjectConfig, { frameRateSet: () => true }],
+    ]));
+    expect((await context({}, film)).frameRate).toEqual({ value: "24000/1001", fps: 24000 / 1001, dropFrame: false, set: true });
+
+    const broadcast = editor(new Map<unknown, unknown>([[FrameRate, { value: 30000 / 1001, num: 30000, den: 1001 }]]));
+    expect((await context({}, broadcast)).frameRate).toMatchObject({ value: "30000/1001", dropFrame: true });
+  });
+
+  it("reports 30, not set, for a project that names no rate, and nothing without an editor", async () => {
+    mocks.local.mockReturnValue([]);
+    mocks.analyze.mockReturnValue([]);
+    expect((await context({}, editor(new Map()))).frameRate).toEqual({ value: 30, fps: 30, dropFrame: false, set: false });
+    expect((await context({}, { signal, session: () => null } as unknown as ToolContext)).frameRate).toBeNull();
   });
 });

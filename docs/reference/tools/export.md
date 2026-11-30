@@ -48,7 +48,7 @@ The scene's entry under `diffusion.export.<id>` in the project's `package.json`:
           "enabled": true,                  // false encodes audio only
           "codec": "avc",                   // avc | hevc | vp9 | av1 | vp8
           "bitrate": 12000000,              // bits per second
-          "fps": 30,                        // capture rate; default: the project's
+          "fps": 30,                        // capture rate: a number, or "30000/1001", "29.97"; default: the project's
           "resolution": 1080                // shorter-side "p" number: 720 | 1080 | 1440 | 2160
         },
         "audio": {
@@ -62,6 +62,8 @@ The scene's entry under `diffusion.export.<id>` in the project's `package.json`:
   }
 }
 ```
+
+`fps` is frames a second, and without it the export is made at the project's own frame rate (`diffusion.frameRate`, 30 when it sets none; [`context`](./context.md) reports it). The NTSC rates are fractions: write them as strings, `"24000/1001"`, `"30000/1001"` and `"60000/1001"`, or as the names `"23.976"`, `"29.97"` and `"59.94"`, which read as those fractions. A number is taken as it is: the export panel writes the numbers the fractions come to (`29.97002997002997` for 30000/1001), and the number `29.97` is a slightly different rate from the footage's. The file's video track is timed at the rate, so every frame lasts the same, and the export holds every frame of the workarea, its last one included, with sound exactly as long.
 
 Every field is optional; the encoder fills what the entry leaves out. A scene without an entry exports with the defaults — 1080p H.264 MP4 with AAC audio, the app's default template. `resolution` scales the scene uniformly until its shorter side reaches the number, so a portrait 1080×1920 scene at `2160` encodes as 2160×3840.
 

@@ -2,16 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { CONONICAL_TIME_BASE, PaintType } from '../constants';
+import { CONONICAL_TIME_BASE, DEFAULT_DURATION_SECONDS, PaintType } from '../constants';
 import {
 	Audio, AssetId, Cache, Computed, Geometry, Paint, Trim, Library, FrameRate,
 	Delay, PlaybackRate, SourceFrameRate,
 } from '../traits';
 import { getParentNode } from '../queries/hierarchy';
 import { getSourceDuration } from '../actions/assets';
+import { secondsToFramesAt } from './frame-rate';
+import { formatFrameTimecode, isDropFrame, mediaTimecodeRate, timecodeBase, timecodeOf } from './timecode';
 
 import type { Entity, World } from 'koota';
 import type { Asset } from '@diffusionstudio/assets';
+import type { Rational } from './frame-rate';
 
 export function snapToMs(seconds: number) {
 	return Math.round(seconds * CONONICAL_TIME_BASE) / CONONICAL_TIME_BASE;
@@ -29,21 +32,31 @@ export function framesToSeconds(frames: number = 0, fps: number = 30) {
 	return snapToMs(frames / fps);
 }
 
-function splitTimecode(seconds: number, frameRate: number): [hours: number, minutes: number, seconds: number, frames: number] {
-	const fps = Math.max(1, Math.round(frameRate));
-	const totalFrames = Math.round(seconds * fps);
-	const totalSeconds = Math.floor(totalFrames / fps);
-	return [
-		Math.floor(totalSeconds / 3600),
-		Math.floor((totalSeconds % 3600) / 60),
-		totalSeconds % 60,
-		totalFrames % fps,
-	];
+/**
+ * The default length in `world`'s frames. A count of frames at 30 would last
+ * 20 s in a world at 24 and 8 s in one at 60, and an export remounts the
+ * project at its own rate.
+ */
+export function defaultDurationFrames(world: World): number {
+	return secondsToFrames(DEFAULT_DURATION_SECONDS, world.get(FrameRate)?.value ?? 30);
 }
 
-/** `HH:MM:SS:FF`, fixed width so ruler ticks line up. */
+/**
+ * The rate the stamps below count at. Agents read a stamp as seconds and
+ * frames and pass the seconds back to tools, but non-drop timecode at 23.976
+ * runs 0.1% behind the clock (59m56s10f an hour in), so at an NTSC rate
+ * without drop-frame the stamps count the clock's seconds, in 24ths at
+ * 23.976. Drop-frame keeps up with the clock by itself.
+ */
+function stampRate(frameRate: number): Rational {
+	const rate = mediaTimecodeRate(frameRate);
+	return rate.den === 1 || isDropFrame(rate) ? rate : { num: timecodeBase(rate), den: 1 };
+}
+
+/** `HH:MM:SS:FF` (`HH:MM:SS;FF` in drop-frame), fixed width so ruler ticks line up. */
 export function formatTimestamp(seconds: number, frameRate: number): string {
-	return splitTimecode(seconds, frameRate).map((v) => String(v).padStart(2, '0')).join(':');
+	const rate = stampRate(frameRate);
+	return formatFrameTimecode(secondsToFramesAt(seconds, rate), rate);
 }
 
 /**
@@ -52,8 +65,10 @@ export function formatTimestamp(seconds: number, frameRate: number): string {
  * ambiguous once the empty ones are gone.
  */
 export function formatTimecode(seconds: number, frameRate: number): string {
+	const rate = stampRate(frameRate);
+	const { hours, minutes, seconds: wholeSeconds, frames } = timecodeOf(secondsToFramesAt(seconds, rate), rate);
 	const units = ['h', 'm', 's', 'f'];
-	const stamp = splitTimecode(seconds, frameRate)
+	const stamp = [hours, minutes, wholeSeconds, frames]
 		.map((value, i) => (value === 0 ? '' : `${String(value).padStart(2, '0')}${units[i]}`))
 		.join('');
 	return stamp || '0f';

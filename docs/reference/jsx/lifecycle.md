@@ -41,7 +41,7 @@ Call it in a component body. It returns accessors for the playhead of the scene 
 | Accessor | Value |
 | -------- | ----- |
 | `time()` | Playhead in seconds (sub-frame precision while playing) |
-| `frame()` | Playhead in frames (30 fps) |
+| `frame()` | Playhead in frames at the project's [frame rate](./timing.md#frame-rate) (30 fps unless set), or the export's while an export renders |
 | `delta()` | Seconds advanced since the previous engine tick: 0 while paused, negative on a backward scrub or loop |
 | `playing()` | Whether the scene is playing |
 | `hold(work)` | Holds the frames an export or a capture is sampling until `work` settles — see [below](#hold) |

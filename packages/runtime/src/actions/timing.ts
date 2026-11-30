@@ -7,7 +7,6 @@
 // Delay/Trim time traits fire change events, so edits go through entity.set.
 
 import { store } from '../world/store';
-import { DEFAULT_DURATION_FRAMES } from '../constants';
 import {
 	Geometry, Group, AdjustmentLayer, Paint, Caption, Cache, Computed,
 	Delay, Trim, PlaybackRate, CaptionDecoderHandle, AssetId, FrameRate,
@@ -15,7 +14,7 @@ import {
 } from '../traits';
 import { isGroupLike } from '../queries/predicates';
 import { getMaskContainers, getParentNode } from '../queries/hierarchy';
-import { findAssetDuration, getSourceFrameAt, isPaintEntity, secondsToFrames } from '../utils/time';
+import { defaultDurationFrames, findAssetDuration, getSourceFrameAt, isPaintEntity, secondsToFrames } from '../utils/time';
 import { getAsset } from './assets';
 import { getTranscriptDuration, primeTranscriptDuration } from '../media/caption/utils';
 
@@ -58,7 +57,7 @@ function resolveSourceOut(
 
 	if (assetDuration !== null) out = Math.min(out, assetDuration);
 
-	if (out === Infinity) out = DEFAULT_DURATION_FRAMES;
+	if (out === Infinity) out = defaultDurationFrames(world);
 
 	return Math.max(trimStart, out);
 }
@@ -113,7 +112,7 @@ function resolveParentSpan(world: World, entity: Entity, origin: number, playbac
 	const end = parent === null ? -Infinity : store(world, Computed).end[parent.id()] ?? -Infinity;
 
 	const span = (end - origin) * playbackRate;
-	return Number.isFinite(span) && span > 0 ? span : DEFAULT_DURATION_FRAMES;
+	return Number.isFinite(span) && span > 0 ? span : defaultDurationFrames(world);
 }
 
 /**
@@ -149,7 +148,7 @@ export function recomputeEntityTimeRange(world: World, entity: Entity, ignore?: 
 	if (fitsChildren(entity, ignore)) {
 		const children = entity.get(Cache)?.children ?? [];
 		let fitStart = start;
-		let fitEnd = start + DEFAULT_DURATION_FRAMES;
+		let fitEnd = start + defaultDurationFrames(world);
 
 		if (children.length > 0) {
 			let minStart = Infinity;

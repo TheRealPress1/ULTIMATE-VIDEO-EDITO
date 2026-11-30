@@ -59,8 +59,10 @@ describe("canvas card data", () => {
     expect(timecode(65 + 29 / 30)).toBe("01:05:29");
     expect(timecode(3600 * 2 + 1, 25)).toBe("02:00:01:00");
     expect(timecode(Number.NaN)).toBe("00:00:00");
-    // A 29.97 clip never shows frame 30.
-    expect(timecode(0.9999, 29.97)).toBe("00:00:29");
+    // A 29.97 clip never shows frame 30, and counts in drop-frame like the editor.
+    expect(timecode(0.9999, 29.97)).toBe("00:00;29");
+    expect(timecode(60.06, 29.97)).toBe("01:00;02");
+    expect(timecode(3603.6, 23.976)).toBe("01:00:00:00");
   });
 
   it("labels and plays a moment's range", () => {

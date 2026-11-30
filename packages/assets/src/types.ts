@@ -79,11 +79,26 @@ export interface VideoAsset extends AssetBase {
 	duration: number;
 	width: number;
 	height: number;
+	/** Frames a second, averaged over the clip's packets: what playback indexes its frames by. */
 	frameRate: number;
 	bitRate: number;
 	sampleRate?: number;
 	channels?: number;
 	transcript?: Transcript;
+	/**
+	 * The rate as the container times the frames, a fraction in lowest
+	 * terms (`"24000/1001"`, `"25/1"`): exact where `frameRate` only comes
+	 * close. For variable-rate footage, the rate most of its frames last.
+	 * Absent on assets probed before it was recorded.
+	 */
+	frameRateFraction?: string;
+	/** Whether the frames last noticeably different lengths (phones, screen recordings). */
+	variableFrameRate?: boolean;
+	/** The timecode the file starts at, as its timecode track or tag has it (`01:00:00:00`, `;` before the frames in drop-frame). */
+	startTimecode?: string;
+	/** The colour primaries and transfer the container records (WebCodecs names: `bt709`, `bt2020`; `pq` and `hlg` are HDR). */
+	colorPrimaries?: string;
+	colorTransfer?: string;
 }
 
 export interface TranscriptAsset extends AssetBase {

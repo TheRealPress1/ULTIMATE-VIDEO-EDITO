@@ -19,7 +19,7 @@ export const capture = defineTool({
         .array(NonNegativeTime)
         .optional()
         .describe(
-          "positions to capture, relative to the export's first frame, the workarea's start (0 = the export's frame 0) — seconds (\"1.5\"), frames (\"45f\"), or \"MM:SS\" (default: [0])",
+          "positions to capture, relative to the export's first frame, the workarea's start (0 = the export's frame 0) — seconds (\"1.5\"), frames at the project's rate (\"45f\"), or \"MM:SS\" (default: [0])",
         ),
       ...sheetFields,
       output: outputDirField,

@@ -21,16 +21,22 @@
 //
 // `initialized` says the stage has had something on it at least once: until
 // then the project is new, and the canvas offers to make its first scene.
+// `frameRate` is the whole project's (see project-frame-rate.ts): absent
+// until the user picks one or the first video sets it, and a project without
+// one plays at 30.
 
 import { createSignal } from 'solid-js';
 import { Source } from '@diffusionstudio/runtime';
+import { frameRateSetting, frameRateValue, parseFrameRate } from '@diffusionstudio/runtime/frame-rate';
 import { parseSource } from '@diffusionstudio/jsx';
 import { useTrait, useWorld } from '@diffusionstudio/koota-solid';
 
 import { readProjectConfig, writeProjectConfig } from '@/projects/host';
 import { DurableProjectValue } from '@/projects/save-values';
+import { parseProjectFrameRate } from './project-frame-rate';
 import { ProjectConfig as ProjectConfigTrait } from './traits';
 
+import type { Rational } from '@diffusionstudio/runtime';
 import type { VideoCodec, AudioCodec } from 'mediabunny';
 import type { Entity, World } from 'koota';
 import type { Accessor } from 'solid-js';
@@ -87,6 +93,19 @@ const string = (value: unknown): string | undefined => (typeof value === 'string
 const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const boolean = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
+/**
+ * An export's frame rate: a number as it is (one saved as 29.97 exports at
+ * 29.97, as it always has), and a rate written as a string, `"30000/1001"` or
+ * `"29.97"`, as the rate it names, the NTSC fraction for the decimal.
+ */
+const fps = (value: unknown): number | undefined => {
+	if (typeof value === 'string') {
+		const rate = parseFrameRate(value);
+		return rate && frameRateValue(rate);
+	}
+	return number(value);
+};
+
 /** An object without its `undefined` entries, so the file does not spell them. */
 function compact<T extends object>(value: T): T {
 	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -106,7 +125,7 @@ export function parseExportConfig(value: unknown): ExportConfig | undefined {
 			enabled: boolean(value.video.enabled),
 			codec: string(value.video.codec) as ExportVideoSettings['codec'],
 			bitrate: number(value.video.bitrate),
-			fps: number(value.video.fps),
+			fps: fps(value.video.fps),
 			resolution: number(value.video.resolution),
 		});
 	}
@@ -154,6 +173,11 @@ export class ProjectConfig {
 	private readonly exports = createSignal<Record<string, ExportConfig>>({});
 	private readonly loadedSignal = createSignal(false);
 	private readonly initializedSignal = createSignal(false);
+	private readonly frameRateSignal = createSignal<Rational>(parseProjectFrameRate(undefined), {
+		equals: (a, b) => a.num === b.num && a.den === b.den,
+	});
+	private readonly frameRateSetSignal = createSignal(false);
+	private readonly frameRateListeners = new Set<(rate: Rational) => void>();
 	private readonly writer: DurableProjectValue<Record<string, unknown> | null>;
 	private revision = 0;
 	private loadGeneration = 0;
@@ -188,7 +212,50 @@ export class ProjectConfig {
 		this.raw = isRecord(value) ? value : {};
 		this.exports[1](parseExports(this.raw.export));
 		this.initializedSignal[1](this.raw.initialized === true);
+		this.frameRateSignal[1](parseProjectFrameRate(this.raw.frameRate));
+		this.frameRateSetSignal[1](this.raw.frameRate !== undefined);
 		this.loadedSignal[1](true);
+	}
+
+	/** The project's frame rate, 30 until it sets one. Reactive. */
+	public frameRate(): Rational {
+		return this.frameRateSignal[0]();
+	}
+
+	/**
+	 * Whether the project names a frame rate at all, even one that is not a
+	 * rate and plays at 30: what it wrote is the user's, and the first video
+	 * added only sets the rate of a project that has said nothing. Reactive.
+	 */
+	public frameRateSet(): boolean {
+		return this.frameRateSetSignal[0]();
+	}
+
+	/**
+	 * Sets the project's frame rate: here now, in the file after. The file's
+	 * times stay the seconds they are, so the stage has to be put up again at
+	 * the new rate; whoever shows it hears through `onFrameRateSet` once the
+	 * file holds the rate. The app's own config writes do not reach the
+	 * project's watcher. Null takes the setting out of the file, as an undo
+	 * of the rate a first video gave a new project does: it plays at 30 and
+	 * names none again.
+	 */
+	public async setFrameRate(rate: Rational | null): Promise<void> {
+		await this.ensureReadable();
+		const playing = rate ?? parseProjectFrameRate(undefined);
+		this.frameRateSignal[1](playing);
+		this.frameRateSetSignal[1](rate !== null);
+		const next = { ...this.raw };
+		if (rate) next.frameRate = frameRateSetting(rate);
+		else delete next.frameRate;
+		await this.save(next);
+		for (const listener of [...this.frameRateListeners]) listener(playing);
+	}
+
+	/** Calls `listener` after each `setFrameRate` has written the file. Returns the unsubscribe. */
+	public onFrameRateSet(listener: (rate: Rational) => void): () => void {
+		this.frameRateListeners.add(listener);
+		return () => this.frameRateListeners.delete(listener);
 	}
 
 	/** Whether the config has been read. Reactive. */

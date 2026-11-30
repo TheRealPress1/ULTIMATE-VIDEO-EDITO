@@ -9,6 +9,7 @@
 // when a new media card takes its picture's proportions.
 
 import { BRIEF_FILE, CANVAS_GAP, defaultSize, placeNew, relativizePath } from "@diffusionstudio/dapi";
+import { formatFrameTimecode, mediaTimecodeRate } from "@diffusionstudio/runtime/timecode";
 
 import { formatDuration } from "@/components/sidebar-left/media-browser-data";
 
@@ -54,19 +55,16 @@ export function briefCardItem(canvas: CanvasFile): NewCanvasItem {
 export const clock = (seconds: number): string => formatDuration(seconds);
 
 /**
- * An editor's timecode, hours:minutes:seconds:frames ("00:00:12:05"),
- * without the hours under an hour ("00:12:05"). Frames count at `fps`
- * (whole frames of a 29.97 clip count to 29).
+ * An editor's timecode of the frame showing `seconds` into a file at `fps`:
+ * hours:minutes:seconds:frames ("00:00:12:05", "00:00:12;05" in drop-frame
+ * at 29.97), without the hours under an hour ("00:12:05"). The frame `seconds`
+ * falls in, not the nearest, since that is the one on screen.
  */
 export function timecode(seconds: number, fps = 30): string {
-  const rate = Number.isFinite(fps) && fps > 0 ? fps : 30;
+  const rate = mediaTimecodeRate(Number.isFinite(fps) && fps > 0 ? fps : 30);
   const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-  const whole = Math.floor(safe + 1e-9);
-  const frames = Math.min(Math.ceil(rate) - 1, Math.floor((safe - whole) * rate + 1e-6));
-  const two = (value: number) => String(value).padStart(2, "0");
-  const hours = Math.floor(whole / 3600);
-  const body = `${two(Math.floor(whole / 60) % 60)}:${two(whole % 60)}:${two(frames)}`;
-  return hours ? `${two(hours)}:${body}` : body;
+  const frame = Math.floor((safe * rate.num) / rate.den + 1e-6);
+  return formatFrameTimecode(frame, rate, { omitZeroHours: true });
 }
 
 /** A moment's range on its badge: "0:12 – 0:18", "From 0:12", "Until 0:18"; null for a whole file. */

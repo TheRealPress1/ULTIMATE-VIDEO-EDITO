@@ -21,7 +21,7 @@ A folder of pictures has a count, not a duration, so `frameRate` is what says ho
 <video src="renders/beauty-pass" frameRate={24} width={1920} height={1080} />
 ```
 
-`frameRate` is not [`playbackRate`](./timing.md#playback-rate), which retimes a source against the timeline whatever its natural speed is; this is what that natural speed *is*. It is unrelated to the composition's own frame rate, which the export sets.
+`frameRate` is not [`playbackRate`](./timing.md#playback-rate), which retimes a source against the timeline whatever its natural speed is; this is what that natural speed *is*. It is unrelated to the composition's own frame rate, which the project sets (see [timing.md](./timing.md#frame-rate)) and an export may override.
 
 ## The library
 

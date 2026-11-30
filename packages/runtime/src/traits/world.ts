@@ -52,8 +52,11 @@ export const Silent = trait();
 // Frame clock (was timestamp).
 export const Time = trait({ now: 0, delta: 0 });
 
-// Project frame rate (frames per second).
-export const FrameRate = trait({ value: 30 });
+// Project frame rate (frames per second), with the fraction it is: 29.97 is
+// 30000/1001, and only the fraction says where a drop-frame timecode skips.
+// `value` is num/den, what most readers multiply by; write all three at once
+// with `setFrameRate`.
+export const FrameRate = trait({ value: 30, num: 30, den: 1 });
 
 // Render target injected by the host. Capture uses an HTML canvas too so HTML
 // paint roots can live in its layout subtree. resolution is the pixel ratio.

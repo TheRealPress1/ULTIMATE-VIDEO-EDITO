@@ -2,8 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { Computed, Fonts, FrameRate, getActiveEntity } from "@diffusionstudio/runtime";
+import { Computed, Fonts, getActiveEntity } from "@diffusionstudio/runtime";
+import { frameRateOf, frameRateSetting, frameRateValue } from "@diffusionstudio/runtime/frame-rate";
+import { isDropFrame } from "@diffusionstudio/runtime/timecode";
 import { CONTEXT_JOB_LIMIT } from "@diffusionstudio/dapi";
+import { ProjectConfig as ProjectConfigTrait } from "@/engine/traits";
 import { saveFolder } from "@/projects";
 import { canvasSession } from "../canvas-session-slot";
 import { localJobRows } from "../local/jobs";
@@ -16,7 +19,8 @@ import type { ToolHandler } from "../handler";
  * scenes, what is selected, which scene is active, the work area are all in
  * the file, and a caller that wants them reads it. What is left over is which
  * folder projects are saved to, which project folder the app has open, where its
- * playhead sits, and which font families are actually registered in the
+ * playhead sits, the rate its frames count at (package.json's, and 30 where
+ * it names none), and which font families are actually registered in the
  * world drawing it — and the background jobs the app holds (mask tracks,
  * analyses), which no file records.
  * With no project open only the root and the jobs are left to report. On a
@@ -37,10 +41,12 @@ export const context: ToolHandler<"context"> = async (_, ctx) => {
   const view = canvas ? "canvas" : open ? "editor" : null;
   const editor = open && (!canvas || open.project.dir() === canvas.dir()) ? open : null;
   // A Canvas's folder is "" while its draft moves.
-  if (!editor) return { rootDir, view, projectDir: canvas?.dir() || null, currentTime: null, fontFamilies: [], jobs };
+  if (!editor) return { rootDir, view, projectDir: canvas?.dir() || null, currentTime: null, frameRate: null, fontFamilies: [], jobs };
 
   const { world, project } = editor;
-  const frameRate = world.get(FrameRate)?.value || 30;
+  // The world's, which the editor mounted at the project's rate: what its
+  // frames, and so a "45f", count in.
+  const rate = frameRateOf(world);
   const active = getActiveEntity(world);
 
   return {
@@ -49,7 +55,13 @@ export const context: ToolHandler<"context"> = async (_, ctx) => {
     projectDir: project.dir(),
     // Seconds, the unit the source places clips in; null when no scene is
     // active, which is when there is no playhead to report.
-    currentTime: active ? (active.get(Computed)?.localTime ?? 0) / frameRate : null,
+    currentTime: active ? (active.get(Computed)?.localTime ?? 0) / frameRateValue(rate) : null,
+    frameRate: {
+      value: frameRateSetting(rate),
+      fps: frameRateValue(rate),
+      dropFrame: isDropFrame(rate),
+      set: world.get(ProjectConfigTrait)?.frameRateSet() ?? false,
+    },
     // What text can be drawn with right now: registered in the world, not
     // merely named in the source. The editor default is always among them.
     fontFamilies: [...new Set(["Inter", ...(world.get(Fonts)?.list ?? []).map((f) => f.family)])],

@@ -12,6 +12,19 @@
 
 export { parseTime, TIME_FPS } from "./time";
 export {
+  DEFAULT_FRAME_RATE,
+  STANDARD_FRAME_RATES,
+  exactFrameRate,
+  frameRateLabel,
+  frameRateSetting,
+  frameRateValue,
+  parseFrameRate,
+  reducedFrameRate,
+  sameFrameRate,
+  snapFrameRate,
+} from "./frame-rate";
+export type { Rational } from "./frame-rate";
+export {
   COMPOSITION_TAGS,
   ID_ATTR,
   LOOP_ATTR,

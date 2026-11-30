@@ -430,7 +430,7 @@ export function planTranscriptEdit(layers: readonly TranscriptEditLayer[], words
 		if (layer.fixed) { children.push(cloneReframeTree(layer.fixed)); continue; }
 		if (layer.marker) {
 			const time = layer.marker.props.time;
-			const seconds = typeof time === 'number' || typeof time === 'string' ? parseTime(time) : undefined;
+			const seconds = typeof time === 'number' || typeof time === 'string' ? parseTime(time, fps) : undefined;
 			const frame = Math.round((seconds ?? 0) * fps);
 			const kept = normalized.find((range) => frame >= range.start && frame < range.end);
 			if (!kept) continue;

@@ -22,9 +22,10 @@
 
 import { mount } from '@diffusionstudio/reconciler';
 import {
-	ChildOf, FramePromises, FrameRate, Fonts, Hidden, Library, Mode, Project,
+	ChildOf, FramePromises, Fonts, Hidden, Library, Mode, Project,
 	RenderSurface, Root, Source,
-	createRuntimeWorld, disposeDecoders, getParentNode, removeChild, resetCamera,
+	createRuntimeWorld, disposeDecoders, exactFrameRate, frameRateOf, getParentNode, removeChild, resetCamera,
+	setFrameRate,
 } from '@diffusionstudio/runtime';
 
 import { loadProjectBundle } from '@/lib/db';
@@ -91,7 +92,9 @@ export async function createCapture(source: World, node: Entity, options: Captur
 	}
 
 	const mode = options.mode ?? 'offline-video';
-	const frameRate = options.frameRate ?? source.get(FrameRate)?.value ?? 30;
+	// The source's own fraction (24000/1001 stays that), or the export's rate
+	// as the number it is: one a project saved as 29.97 still exports at 29.97.
+	const frameRate = options.frameRate === undefined ? frameRateOf(source) : exactFrameRate(options.frameRate);
 
 	// Created before the world is filled: the DOM-backed paints (`<html>`,
 	// `<htmlPaint>`) attach their layout roots to it as their element is made.
@@ -123,7 +126,7 @@ export async function createCapture(source: World, node: Entity, options: Captur
 	world.set(Library, source.get(Library) ?? null);
 	world.set(Fonts, { list: [...(source.get(Fonts)?.list ?? [])] });
 	world.set(RenderSurface, { canvas, ctx: canvas.getContext('2d'), resolution: 1 });
-	world.set(FrameRate, { value: frameRate });
+	setFrameRate(world, frameRate);
 	// The barrier offline capture awaits: the systems push decoder and source
 	// readiness here and the encoder drains it before sampling a frame.
 	world.set(FramePromises, { list: [] });
