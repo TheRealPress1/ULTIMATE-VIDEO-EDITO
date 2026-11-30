@@ -84,10 +84,64 @@ describe('the dropped-frame meter', () => {
 		expect(describePlaybackMeter(meter).tone).toBe('warn');
 	});
 
-	it('still counts the frames skipped while starting up', () => {
-		const meter = run([tick(0), tick(1, { late: true }), tick(4, { deltaMs: 100, late: true }), tick(5)]);
-		expect(meter).toMatchObject({ frames: 5, skipped: 2, late: 0 });
+	it('keeps the frames skipped while a playback starts up off the light, and names them in its tooltip', () => {
+		// The first frames late while the decoders catch up, then one long task
+		// (the first paint from a tile atlas) jumps two frames, and every frame
+		// from there on is on time, the one after the jump first.
+		const meter = run([tick(0), tick(1, { late: true }), tick(2, { late: true }), tick(5, { deltaMs: 94 }), ...smooth(5, 85)]);
+		expect(meter).toMatchObject({ frames: 90, late: 0, skipped: 0, startupSkipped: 2 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'ok', count: 0 });
+		expect(describePlaybackMeter(meter).tooltip).toBe('This playback: 90 frames, none late or skipped\nStart-up: 2 frames skipped');
+
+		const paused = run([tick(90, { playing: false })], run([tick(0), tick(2, { deltaMs: 60 }), ...smooth(2, 28)]));
+		expect(describePlaybackMeter(paused)).toMatchObject({ tone: 'quiet', count: 0 });
+		expect(describePlaybackMeter(paused).tooltip).toBe('Last playback: 30 frames, none late or skipped\nStart-up: 1 frame skipped');
+	});
+
+	it('counts the frames skipped once the playback has caught up', () => {
+		const meter = run([tick(0), ...smooth(0, 10), tick(13, { deltaMs: 94 }), ...smooth(13, 20)]);
+		expect(meter).toMatchObject({ frames: 33, late: 0, skipped: 2, startupSkipped: 0 });
 		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'warn', count: 2 });
+		expect(describePlaybackMeter(meter).tooltip).not.toContain('Start-up');
+	});
+
+	it('keeps the frames skipped as a loop starts up again off the light, as after Play', () => {
+		const meter = run([tick(0), ...playing(0, 60, () => false), tick(0), tick(1, { late: true }), tick(4, { deltaMs: 94 }), ...smooth(4, 26)]);
+		expect(meter).toMatchObject({ frames: 90, late: 0, skipped: 0, startupSkipped: 2 });
+		expect(describePlaybackMeter(meter).tone).toBe('ok');
+	});
+
+	it('warns about a playback that never catches up and skips, a second after Play', () => {
+		// Ticks 60 ms apart, each two frames on: one skipped every tick, every frame late.
+		const ticks = [tick(0), ...Array.from({ length: 45 }, (_, index) => tick(2 * (index + 1), { deltaMs: 60, late: true }))];
+		// The 16th tick is at 960 ms, the 17th at 1020.
+		expect(describePlaybackMeter(run(ticks.slice(0, 17))).tone).toBe('ok');
+		expect(run(ticks.slice(0, 18))).toMatchObject({ skipped: 1, late: 1, startupSkipped: 16 });
+		expect(describePlaybackMeter(run(ticks.slice(0, 18))).tone).toBe('warn');
+		expect(run(ticks)).toMatchObject({ frames: 90, skipped: 29, late: 29, startupSkipped: 16 });
+	});
+
+	it('warns about a playback that never catches up and skips, looping a work area shorter than the wait', () => {
+		// 0 to 14 played six times over with every frame late, and a long task
+		// jumping 5 and 6 in each pass: the passes after the first second count.
+		const pass = () => [...playing(0, 4, () => true), tick(7, { deltaMs: 94, late: true }), ...playing(7, 7, () => true)];
+		const loop = () => [tick(0, { late: true }), ...pass()];
+		const ticks = [tick(0), ...pass(), ...Array.from({ length: 5 }, loop).flat()];
+		const meter = run(ticks);
+		expect(meter.frames).toBe(84);
+		expect(meter).toMatchObject({ skipped: 8, startupSkipped: 4 });
+		expect(describePlaybackMeter(meter).tone).toBe('warn');
+		// Amber from the first frame after the second.
+		let elapsed = 0;
+		let amber: number | undefined;
+		ticks.reduce((current, step, index) => {
+			const next = stepPlaybackMeter(current, step);
+			if (index) elapsed += step.deltaMs;
+			if (amber === undefined && describePlaybackMeter(next).tone === 'warn') amber = elapsed;
+			return next;
+		}, IDLE_PLAYBACK_METER);
+		expect(amber).toBeGreaterThanOrEqual(1000);
+		expect(amber).toBeLessThan(1000 + 100);
 	});
 
 	it('starts up again after a loop back to the start, as after Play', () => {
