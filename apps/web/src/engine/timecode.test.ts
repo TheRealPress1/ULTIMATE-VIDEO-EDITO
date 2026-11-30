@@ -9,6 +9,7 @@ import {
 } from '../../../../packages/runtime/src/utils/timecode';
 import { formatTimecode, formatTimestamp, framesToSeconds, secondsToFrames } from '../../../../packages/runtime/src/utils/time';
 import { formatFrames } from '@/components/timeline/time-format';
+import { rulerLabel } from './timeline/ruler-scale';
 
 import type { Rational } from '../../../../packages/runtime/src/utils/frame-rate';
 
@@ -180,6 +181,11 @@ const before = {
 		const totalSeconds = Math.floor(frame / fps);
 		return `${pad(Math.floor(totalSeconds / 3600))}:${pad(Math.floor((totalSeconds % 3600) / 60))}:${pad(totalSeconds % 60)}:${pad(Math.floor(frame % fps))}`;
 	},
+	standard(frame: number, fps: number) {
+		const pad = (value: number) => Math.floor(value).toString().padStart(2, '0');
+		const t = frame / fps;
+		return `${pad(Math.floor(t / 60))}:${pad(Math.floor(t % 60))}:${pad(Math.floor((t % 1) * 100))}`;
+	},
 };
 
 describe('the labels a project with no frame rate shows', () => {
@@ -191,6 +197,9 @@ describe('the labels a project with no frame rate shows', () => {
 				if (formatTimestamp(seconds, fps) !== before.timestamp(seconds, fps)) changed.push(`timestamp ${frame}@${fps}`);
 				if (formatTimecode(seconds, fps) !== before.timecode(seconds, fps)) changed.push(`label ${frame}@${fps}`);
 				if (formatFrames(frame, rate(fps), 'timecode') !== before.clock(frame, fps)) changed.push(`clock ${frame}@${fps}`);
+				for (const playhead of [frame, frame + 0.4]) {
+					if (formatFrames(playhead, rate(fps), 'standard') !== before.standard(playhead, fps)) changed.push(`standard ${playhead}@${fps}`);
+				}
 			}
 		}
 		expect(changed).toEqual([]);
@@ -221,5 +230,25 @@ describe('the labels a project with no frame rate shows', () => {
 			if (formatTimecode(seconds, clip) !== before.timecode(seconds, clip)) changed.push(`label ${seconds}`);
 		}
 		expect(changed).toEqual([]);
+	});
+});
+
+describe('the timeline clock', () => {
+	it('reads at 23.976 what the ruler and the monitor read at the playhead', () => {
+		expect(formatFrames(86_400, NTSC_24, 'standard')).toBe('60:00:00');
+		expect(rulerLabel(86_400, NTSC_24)).toBe('60:00');
+		expect(formatFrames(86_400, NTSC_24, 'timecode')).toBe('01:00:00:00');
+		expect(formatFrames(14_400 + 12, NTSC_24, 'standard')).toBe('10:00:50');
+	});
+
+	it.each(STANDARD_FRAME_RATES.map((r) => [name(r), r] as const))('shows the minute and second the monitor does at %s', (_, r) => {
+		const wrong: string[] = [];
+		for (let frame = 0; frame <= hours(2, r); frame += 97) {
+			const [hh, mm, ss] = formatFrames(frame, r, 'timecode').split(/[:;]/).map(Number) as [number, number, number];
+			const monitor = `${String(hh * 60 + mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+			const clock = formatFrames(frame, r, 'standard').slice(0, -3);
+			if (clock !== monitor) wrong.push(`${frame}: ${clock} against ${monitor}`);
+		}
+		expect(wrong).toEqual([]);
 	});
 });
