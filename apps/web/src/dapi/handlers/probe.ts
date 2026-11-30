@@ -12,15 +12,23 @@ import type { ToolHandler } from "../handler";
 
 const PROBE_SAMPLE_PACKETS = 200;
 
-/** The colour a video track's container records, and whether it is HDR; nothing it does not. */
+/** The transfers of high dynamic range: PQ (HDR10, Dolby Vision) and HLG (phones, broadcast). */
+const HDR_TRANSFERS: ReadonlySet<string> = new Set(["pq", "hlg"]);
+
+/**
+ * The colour a video track's container records, and whether it is HDR;
+ * nothing it does not. HDR is the transfer, PQ or HLG: mediabunny's own flag
+ * also says so of wide-gamut SDR (Display P3, BT.2020 at a BT.709 transfer),
+ * which is shown and exported as it is.
+ */
 async function colorOf(track: InputVideoTrack) {
-  const [color, hdr] = await Promise.all([track.getColorSpace().catch(() => null), track.hasHighDynamicRange().catch(() => false)]);
+  const color = await track.getColorSpace().catch(() => null);
   return {
     ...(color?.primaries && { colorPrimaries: color.primaries }),
     ...(color?.transfer && { colorTransfer: color.transfer }),
     ...(color?.matrix && { colorMatrix: color.matrix }),
     ...(typeof color?.fullRange === "boolean" && { fullRange: color.fullRange }),
-    hdr,
+    hdr: HDR_TRANSFERS.has(color?.transfer ?? ""),
   };
 }
 

@@ -39,7 +39,7 @@ One JSON object. The shape is **not yet stable**: it reports whatever mediabunny
     colorPrimaries?: string;     // bt709, bt2020, smpte432
     colorTransfer?: string;      // bt709, iec61966-2-1 (sRGB), pq, hlg
     colorMatrix?: string; fullRange?: boolean;
-    hdr?: boolean;               // high dynamic range: a pq or hlg transfer
+    hdr?: boolean;               // high dynamic range: a pq or hlg transfer (a wide gamut alone, P3 or bt2020, is not)
     /* … */
   }>;
 }

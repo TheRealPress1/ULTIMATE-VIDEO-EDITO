@@ -21,7 +21,7 @@ const Track = z.looseObject({
   variableFrameRate: z.boolean().optional().describe("video: whether its frames last noticeably different lengths (phones, screen recordings)"),
   colorPrimaries: z.string().optional().describe("video: colour primaries, as WebCodecs names them (bt709, bt2020, smpte432)"),
   colorTransfer: z.string().optional().describe("video: transfer function (bt709, iec61966-2-1, pq, hlg); pq and hlg are HDR"),
-  hdr: z.boolean().optional().describe("video: whether the picture is high dynamic range"),
+  hdr: z.boolean().optional().describe("video: whether the picture is high dynamic range, a pq or hlg transfer; a wide gamut alone (smpte432, bt2020) is not"),
 });
 
 export const probe = defineTool({
