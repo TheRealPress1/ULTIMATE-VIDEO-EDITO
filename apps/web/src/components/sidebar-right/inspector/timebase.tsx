@@ -5,7 +5,7 @@
 import { Show, createMemo } from "solid-js";
 import { toast } from "somoto";
 import { useWorld } from "@diffusionstudio/koota-solid";
-import { frameRateSetting, parseFrameRate } from "@diffusionstudio/runtime";
+import { parseFrameRate } from "@diffusionstudio/runtime";
 import { ControlRow } from "@/components/ui/control-group";
 import { PanelSection } from "@/components/ui/panel-section";
 import { Button } from "@/components/ui/button";
@@ -28,13 +28,7 @@ import {
 import { useEditor } from "@/engine/hooks";
 import { useProjectConfig } from "@/engine/project-config";
 import { listClipNames, timebaseChangeNote, timebaseLabel, timebaseOptions, timebaseStep } from "@/engine/timebase";
-import { createHeldDialog } from "@/lib/held-dialog";
-
-import type { Rational } from "@diffusionstudio/runtime";
-import type { TimebaseStep } from "@/engine/timebase";
-
-/** A rate as the select holds it: the setting's spelling, a string the options compare by. */
-const key = (rate: Rational) => String(frameRateSetting(rate));
+import { createTimebaseControl, timebaseValue } from "./timebase-control";
 
 /**
  * The project's timebase: the rate its timeline counts frames in. Picking
@@ -46,25 +40,16 @@ export function TimebaseSettings() {
   const editor = useEditor();
   const config = useProjectConfig();
   const current = () => config()?.frameRate() ?? { num: 30, den: 1 };
-  const options = createMemo(() => timebaseOptions(current()).map(key));
+  const options = createMemo(() => timebaseOptions(current()).map(timebaseValue));
+  const control = createTimebaseControl({
+    rate: current,
+    step: (rate) => timebaseStep(world, rate),
+    setRate: (rate) => void config()?.setFrameRate(rate).catch((error: Error) =>
+      toast.error("Could not change the timebase", { description: error.message })),
+  });
   // What the dialog asks about stays while it fades out, so it does not turn into the other one on its way.
-  const dialog = createHeldDialog<{ rate: Rational; step: Exclude<TimebaseStep, { kind: "none" | "apply" }> }>();
+  const dialog = control.dialog;
   const pending = dialog.content;
-
-  const apply = (rate: Rational) => {
-    dialog.close();
-    void config()?.setFrameRate(rate).catch((error: Error) =>
-      toast.error("Could not change the timebase", { description: error.message }));
-  };
-
-  const choose = (value: string | null) => {
-    const rate = value ? parseFrameRate(value) : undefined;
-    if (!rate) return;
-    const step = timebaseStep(world, rate);
-    if (step.kind === "none") return;
-    if (step.kind === "apply") apply(rate);
-    else dialog.show({ rate, step });
-  };
 
   const refused = () => {
     const state = pending();
@@ -79,9 +64,9 @@ export function TimebaseSettings() {
     <PanelSection title="Timebase">
       <ControlRow label="Frame rate">
         <Select
-          value={key(current())}
+          value={control.value()}
           options={options()}
-          onChange={choose}
+          onChange={control.choose}
           itemComponent={(itemProps) => (
             <SelectItem item={itemProps.item}>{timebaseLabel(parseFrameRate(itemProps.item.rawValue)!)}</SelectItem>
           )}
@@ -107,7 +92,7 @@ export function TimebaseSettings() {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <Button variant="secondary" onClick={() => dialog.close()}>Cancel</Button>
-                  <Button onClick={() => pending() && apply(pending()!.rate)}>Change timebase</Button>
+                  <Button onClick={() => control.confirm()}>Change timebase</Button>
                 </AlertDialogFooter>
               </>
             }
