@@ -15,6 +15,10 @@ const run = (ticks: PlaybackMeterTick[], meter: PlaybackMeter = IDLE_PLAYBACK_ME
 const smooth = (from: number, frames: number, overrides: Partial<PlaybackMeterTick> = {}) =>
 	Array.from({ length: frames * 2 }, (_, index) => tick(from + Math.floor((index + 1) / 2), overrides));
 
+/** The same, with the first picture of each frame `late` says late: the tick that moves the playhead on to it. */
+const playing = (from: number, frames: number, late: (frame: number) => boolean) =>
+	smooth(from, frames).map((step, index) => (index % 2 === 1 && late(step.frame) ? { ...step, late: true } : step));
+
 describe('the dropped-frame meter', () => {
 	it('counts nothing on a playback that keeps up', () => {
 		const meter = run([tick(0), ...smooth(0, 90)]);
@@ -54,6 +58,41 @@ describe('the dropped-frame meter', () => {
 
 		const again = run([tick(4), tick(5)], paused);
 		expect(again).toMatchObject({ state: 'playing', frames: 1, skipped: 0, late: 0 });
+	});
+
+	it('leaves out the frames shown late while a playback starts up, as on every Play in the lab', () => {
+		// About a quarter second of the picture before standing in, then every frame on time.
+		const meter = run([tick(0), ...playing(0, 90, (frame) => frame <= 7)]);
+		expect(meter).toMatchObject({ frames: 90, late: 0, skipped: 0 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'ok', count: 0 });
+	});
+
+	it('counts the frames late once the playback has caught up', () => {
+		// Caught up at frame 6, then behind again from 15 to 24, within the first second.
+		const meter = run([tick(0), ...playing(0, 90, (frame) => frame <= 5 || (frame >= 15 && frame <= 24))]);
+		expect(meter).toMatchObject({ frames: 90, late: 10, skipped: 0 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'warn', count: 10 });
+	});
+
+	it('warns about a playback that never catches up, a second after Play', () => {
+		const ticks = [tick(0), ...playing(0, 90, () => true)];
+		// Two ticks a frame at 60 Hz: frame 29 is up at 967 ms, frame 31 at 1033.
+		expect(run(ticks.slice(0, 59))).toMatchObject({ frames: 29, late: 0 });
+		const meter = run(ticks);
+		expect(meter.late).toBeGreaterThanOrEqual(60);
+		expect(meter.late).toBeLessThanOrEqual(61);
+		expect(describePlaybackMeter(meter).tone).toBe('warn');
+	});
+
+	it('still counts the frames skipped while starting up', () => {
+		const meter = run([tick(0), tick(1, { late: true }), tick(4, { deltaMs: 100, late: true }), tick(5)]);
+		expect(meter).toMatchObject({ frames: 5, skipped: 2, late: 0 });
+		expect(describePlaybackMeter(meter)).toMatchObject({ tone: 'warn', count: 2 });
+	});
+
+	it('starts up again after a loop back to the start, as after Play', () => {
+		const meter = run([tick(0), ...playing(0, 60, () => false), tick(0), ...playing(0, 30, (frame) => frame <= 6)]);
+		expect(meter).toMatchObject({ frames: 90, late: 0, skipped: 0 });
 	});
 
 	it('is quiet before the first playback', () => {

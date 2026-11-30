@@ -7,7 +7,8 @@
 // neighbour, or the picture before, stood in while a decoder caught up) and
 // the frames skipped outright (a tick came so late that the playhead jumped
 // past them), with how long the decoders took to hand frames back. It counts
-// at 1× only, since shuttling skips frames on purpose, and paused it keeps
+// at 1× only, since shuttling skips frames on purpose, leaves out the
+// lateness of a playback's start-up (see `STARTUP_MS`), and paused it keeps
 // the last playback's count without drawing attention to it. The engine
 // feeds it once a frame (create-engine.ts); the runtime's preview buffers
 // say what they painted (`takePreviewPaints`).
@@ -41,17 +42,39 @@ export type PlaybackMeter = {
 	decodeMs: number[];
 	/** The frame the playhead was on at the previous tick, -1 for none. */
 	lastFrame: number;
+	/** Wall time since the playback started, or last jumped, in milliseconds. */
+	elapsedMs: number;
+	/** Whether the playback is still starting up: no frame of it has gone up on time yet, and its lateness is not counted. */
+	startingUp: boolean;
 };
 
 /** Decode times the tooltip summarizes: the last ten seconds or so of a 30 fps playback. */
 const DECODE_WINDOW = 300;
 
-export const IDLE_PLAYBACK_METER: PlaybackMeter = { state: 'idle', frames: 0, late: 0, skipped: 0, decodeMs: [], lastFrame: -1 };
+export const IDLE_PLAYBACK_METER: PlaybackMeter = { state: 'idle', frames: 0, late: 0, skipped: 0, decodeMs: [], lastFrame: -1, elapsedMs: 0, startingUp: false };
+
+/**
+ * How long a playback may take to start up before its late frames count.
+ * At Play the preview's decoders are where the paused picture left them, and
+ * have to get ahead of a playhead that is already moving on; until they do,
+ * the picture before stands in. That is not the machine falling behind, and
+ * a light that went amber on every Play would say nothing, so lateness
+ * counts from the first frame shown on time: the decoders have caught up
+ * then, and a frame late after it is one they lost. A playback whose
+ * decoders never catch up must still warn, so the wait ends here whatever
+ * happens: four times the quarter second (about 7 frames at 30 fps) a
+ * start-up took in the lab, room for long-GOP camera footage that decodes
+ * further from its keyframe, and still within a second of Play. Skipped
+ * frames count throughout: a tick late enough to jump frames left them
+ * unseen, starting up or not.
+ */
+const STARTUP_MS = 1000;
 
 /**
  * The meter after `tick`. A playback starts the count again; a tick that
  * moves the playhead on by more frames than the time since the last one
- * explains (a seek, a loop back to the start) is a jump, not a skip.
+ * explains (a seek, a loop back to the start) is a jump, not a skip, and
+ * starts the decoders up again just as Play does.
  */
 export function stepPlaybackMeter(meter: PlaybackMeter, tick: PlaybackMeterTick): PlaybackMeter {
 	if (!tick.playing) {
@@ -59,22 +82,25 @@ export function stepPlaybackMeter(meter: PlaybackMeter, tick: PlaybackMeterTick)
 	}
 
 	if (meter.state !== 'playing') {
-		return { state: 'playing', frames: 0, late: 0, skipped: 0, decodeMs: [], lastFrame: tick.frame };
+		return { state: 'playing', frames: 0, late: 0, skipped: 0, decodeMs: [], lastFrame: tick.frame, elapsedMs: 0, startingUp: true };
 	}
 
 	const decodeMs = tick.decodeMs.length ? [...meter.decodeMs, ...tick.decodeMs].slice(-DECODE_WINDOW) : meter.decodeMs;
-	const next = { ...meter, decodeMs, lastFrame: tick.frame };
+	const next = { ...meter, decodeMs, lastFrame: tick.frame, elapsedMs: meter.elapsedMs + Math.max(0, tick.deltaMs) };
 	if (tick.speed !== 1 || meter.lastFrame < 0) return next;
 
 	const gap = tick.frame - meter.lastFrame;
 	const explained = Math.ceil((Math.max(0, tick.deltaMs) / 1000) * tick.fps) + 1;
-	if (gap <= 0 || gap > explained) return next;
+	if (gap < 0 || gap > explained) return { ...next, elapsedMs: 0, startingUp: true };
+	if (gap === 0) return next;
 
+	const startingUp = meter.startingUp && tick.late && next.elapsedMs < STARTUP_MS;
 	return {
 		...next,
+		startingUp,
 		frames: meter.frames + gap,
 		skipped: meter.skipped + gap - 1,
-		late: meter.late + (tick.late ? 1 : 0),
+		late: meter.late + (tick.late && !startingUp ? 1 : 0),
 	};
 }
 
