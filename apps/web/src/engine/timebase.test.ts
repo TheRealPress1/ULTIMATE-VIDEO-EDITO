@@ -11,8 +11,8 @@ import { getEditHistory } from './history';
 import { mountAtFrameRate } from './project-frame-rate';
 import { bundle, el } from './project-fixture';
 import {
-  FrameRateAdoption, adoptionRateOf, clipFramesAt, clipName, listClipNames, nearestStandardRate,
-  onMediaSettled, planTimebaseChange, projectClips, timebaseLabel, timebaseOptions, timebaseStep,
+  FrameRateAdoption, adoptionRateOf, clipFramesAt, clipName, clipsTimedInFrames, listClipNames, nearestStandardRate,
+  onMediaSettled, planTimebaseChange, projectClips, timebaseChangeNote, timebaseLabel, timebaseOptions, timebaseStep,
 } from './timebase';
 
 import type { Asset, AssetLibrary, VideoAsset } from '@diffusionstudio/assets';
@@ -146,7 +146,7 @@ describe('a change of timebase', () => {
 
   it('asks first when clips will snap to the new frames, and goes straight there on an empty stage', () => {
     const world = open(cut(), rate(30), footage);
-    expect(timebaseStep(world, rate(60))).toEqual({ kind: 'confirm', clips: 8 });
+    expect(timebaseStep(world, rate(60))).toEqual({ kind: 'confirm', clips: 8, framed: [find(world, 'counted')] });
     expect(timebaseStep(world, rate(30))).toEqual({ kind: 'none' });
     expect(timebaseStep(world, rate(60, 2))).toEqual({ kind: 'none' });
 
@@ -160,6 +160,28 @@ describe('a change of timebase', () => {
     // "10f" to "11f" is one frame at any rate.
     expect(clipFramesAt(find(world, 'counted'), rate(24))).toBe(1);
     expect(clipFramesAt(find(world, 'counted'), rate(60))).toBe(1);
+  });
+
+  it('names the clips timed in frames, which move with the rate where a time in seconds keeps its place', () => {
+    const world = open(scene([
+      el('Rect', 'seconds', { name: 'Seconds', width: 10, height: 10, start: 1, end: 2 }),
+      el('Text', 'caption', { name: 'Caption', start: '45f', end: '90f' }, [], 'Caption'),
+      el('Text', 'faded', { name: 'Faded', start: 1, end: 3 }, [el('Animation', 'fade', { type: 'fade', duration: '15f' })], 'Faded'),
+      el('Rect', 'keyed', { name: 'Keyed', width: 10, height: 10, end: 4 }, [
+        el('KeyframeTrack', 'track', { property: 'opacity' }, [el('Keyframe', 'k1', { time: 0, value: 0 }), el('Keyframe', 'k2', { time: '12f', value: 1 })]),
+      ]),
+      el('Group', 'group', { name: 'Group' }, [el('Rect', 'inner', { name: 'Inner', width: 10, height: 10, start: '3f', end: 2 })]),
+      el('Video', 'dissolved', { name: 'Dissolved', src: 'a.mp4', start: 0, end: 4, transition: { type: 'dissolve', duration: '8f' } }),
+    ]), rate(30), footage);
+    const framed = clipsTimedInFrames(world);
+    expect(framed.map(clipName)).toEqual(['Caption', 'Faded', 'Keyed', 'Inner', 'Dissolved']);
+    // "45f" is 1.5 s at 30 and 1.875 s at 24: the caption lasts its 45 frames there.
+    expect(clipFramesAt(find(world, 'caption'), rate(24))).toBe(45);
+
+    expect(timebaseStep(world, rate(24))).toEqual({ kind: 'confirm', clips: 7, framed });
+    expect(timebaseChangeNote([])).toBe('Cuts snap to the nearest frame at the new rate. Times written in seconds keep their place, so changing back puts them where they were.');
+    expect(timebaseChangeNote(framed.slice(0, 1))).toMatch(/ Caption is timed in frames \("45f"\), which keep their count rather than their place, so it moves with the rate\.$/);
+    expect(timebaseChangeNote(framed)).toMatch(/ Caption, Faded, Keyed and 2 more are timed in frames .* so they move with the rate\.$/);
   });
 });
 

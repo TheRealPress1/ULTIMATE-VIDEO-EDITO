@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createMemo } from "solid-js";
 import { toast } from "somoto";
 import { useWorld } from "@diffusionstudio/koota-solid";
 import { frameRateSetting, parseFrameRate } from "@diffusionstudio/runtime";
@@ -27,7 +27,8 @@ import {
 } from "@/components/ui/select";
 import { useEditor } from "@/engine/hooks";
 import { useProjectConfig } from "@/engine/project-config";
-import { listClipNames, timebaseLabel, timebaseOptions, timebaseStep } from "@/engine/timebase";
+import { listClipNames, timebaseChangeNote, timebaseLabel, timebaseOptions, timebaseStep } from "@/engine/timebase";
+import { createHeldDialog } from "@/lib/held-dialog";
 
 import type { Rational } from "@diffusionstudio/runtime";
 import type { TimebaseStep } from "@/engine/timebase";
@@ -46,10 +47,12 @@ export function TimebaseSettings() {
   const config = useProjectConfig();
   const current = () => config()?.frameRate() ?? { num: 30, den: 1 };
   const options = createMemo(() => timebaseOptions(current()).map(key));
-  const [pending, setPending] = createSignal<{ rate: Rational; step: Exclude<TimebaseStep, { kind: "none" | "apply" }> } | null>(null);
+  // What the dialog asks about stays while it fades out, so it does not turn into the other one on its way.
+  const dialog = createHeldDialog<{ rate: Rational; step: Exclude<TimebaseStep, { kind: "none" | "apply" }> }>();
+  const pending = dialog.content;
 
   const apply = (rate: Rational) => {
-    setPending(null);
+    dialog.close();
     void config()?.setFrameRate(rate).catch((error: Error) =>
       toast.error("Could not change the timebase", { description: error.message }));
   };
@@ -60,12 +63,16 @@ export function TimebaseSettings() {
     const step = timebaseStep(world, rate);
     if (step.kind === "none") return;
     if (step.kind === "apply") apply(rate);
-    else setPending({ rate, step });
+    else dialog.show({ rate, step });
   };
 
   const refused = () => {
     const state = pending();
     return state?.step.kind === "refuse" ? state.step.collapsing : null;
+  };
+  const framed = () => {
+    const state = pending();
+    return state?.step.kind === "confirm" ? state.step.framed : [];
   };
 
   return (
@@ -88,7 +95,7 @@ export function TimebaseSettings() {
         </Select>
       </ControlRow>
 
-      <AlertDialog open={pending() !== null} onOpenChange={(open) => !open && setPending(null)}>
+      <AlertDialog open={dialog.open()} onOpenChange={(open) => !open && dialog.close()}>
         <AlertDialogContent>
           <Show
             when={refused()}
@@ -96,12 +103,10 @@ export function TimebaseSettings() {
               <>
                 <AlertDialogHeader>
                   <AlertDialogTitle>Change the timebase to {pending() ? timebaseLabel(pending()!.rate) : ""}?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    Cuts snap to the nearest frame at the new rate. Every clip keeps its place in seconds, so changing back puts them where they were.
-                  </AlertDialogDescription>
+                  <AlertDialogDescription>{timebaseChangeNote(framed())}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <Button variant="secondary" onClick={() => setPending(null)}>Cancel</Button>
+                  <Button variant="secondary" onClick={() => dialog.close()}>Cancel</Button>
                   <Button onClick={() => pending() && apply(pending()!.rate)}>Change timebase</Button>
                 </AlertDialogFooter>
               </>
@@ -116,10 +121,10 @@ export function TimebaseSettings() {
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <Button variant="secondary" onClick={() => { editor.select(collapsing()); setPending(null); }}>
+                  <Button variant="secondary" onClick={() => { editor.select(collapsing()); dialog.close(); }}>
                     Select {collapsing().length > 1 ? "them" : "it"}
                   </Button>
-                  <Button onClick={() => setPending(null)}>OK</Button>
+                  <Button onClick={() => dialog.close()}>OK</Button>
                 </AlertDialogFooter>
               </>
             )}

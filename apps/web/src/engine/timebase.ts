@@ -12,7 +12,7 @@
 import {
 	AdjustmentLayer, Audio, Cache, Caption, Computed, Geometry, Group, Host, LoadRequest, Name, PendingSource, PlaybackRate,
 	STANDARD_FRAME_RATES, Source, findGeometryAsset, frameRateLabel, frameRateOf, frameRateValue,
-	getSceneAncestor, isScene, parseFrameRate, sameFrameRate,
+	getParentEntity, getSceneAncestor, isScene, parseFrameRate, sameFrameRate,
 } from '@diffusionstudio/runtime';
 import { parseTime } from '@diffusionstudio/jsx';
 
@@ -89,25 +89,59 @@ export type TimebasePlan = {
 	clips: number;
 	/** Clips a frame or more long now that would be none at the new rate. */
 	collapsing: Entity[];
+	/** Clips with a time written in frames, theirs or an animation's or keyframe's in them: those keep their count, so they move. */
+	framed: Entity[];
 };
 
+/** The props that hold a time, which a frame count ("45f") can spell. */
+const TIME_PROPS = ['start', 'end', 'sourceIn', 'sourceOut', 'duration', 'delay', 'time'] as const;
+const FRAME_COUNT = /^\s*-?\d+(?:\.\d+)?f\s*$/i;
+
+/** Whether `entity` writes one of its times as a frame count, a transition's length among them. */
+function timedInFrames(entity: Entity): boolean {
+	const props = entity.get(Host)?.props ?? {};
+	const counted = (value: unknown) => typeof value === 'string' && FRAME_COUNT.test(value);
+	const transition = props.transition as { duration?: unknown } | undefined;
+	return TIME_PROPS.some((name) => counted(props[name])) || (typeof transition === 'object' && counted(transition?.duration));
+}
+
 /**
- * What putting the project at `rate` would do. Each time is the second it
- * is, and lands on the nearest frame of the new rate, so nothing moves by
- * more than half a frame; but a clip shorter than a frame there could land
- * its in and out on the same one and vanish, and the change is not made
- * while one would.
+ * The clips whose timing a change of rate moves: the document counts a time
+ * written in frames at the rate it is read at, so "45f" stays 45 frames and
+ * is 1.875 s at 24 where it was 1.5 s at 30. Each named once, in the order
+ * the stage holds them, for what in them is timed so (an animation, a
+ * keyframe) as much as for their own in and out.
+ */
+export function clipsTimedInFrames(world: World, clips: readonly Entity[] = projectClips(world)): Entity[] {
+	const owners = new Set(clips);
+	const framed = new Set<Entity>();
+	for (const entity of world.query(Host)) {
+		if (!timedInFrames(entity)) continue;
+		let owner: Entity | null = entity;
+		while (owner !== null && !owners.has(owner)) owner = getParentEntity(owner);
+		if (owner) framed.add(owner);
+	}
+	return clips.filter((clip) => framed.has(clip));
+}
+
+/**
+ * What putting the project at `rate` would do. Each time written in seconds
+ * is the second it is, and lands on the nearest frame of the new rate, so it
+ * moves by no more than half a frame; one written in frames keeps its count,
+ * and moves with the rate. A clip shorter than a frame there could land its
+ * in and out on the same one and vanish, and the change is not made while
+ * one would.
  */
 export function planTimebaseChange(world: World, rate: Rational): TimebasePlan {
 	const clips = projectClips(world);
-	if (sameFrameRate(rate, frameRateOf(world))) return { clips: clips.length, collapsing: [] };
+	if (sameFrameRate(rate, frameRateOf(world))) return { clips: clips.length, collapsing: [], framed: [] };
 
 	const collapsing = clips.filter((clip) => {
 		const now = clip.get(Computed)?.duration ?? 0;
 		const then = clipFramesAt(clip, rate);
 		return now >= 1 && then !== undefined && then < 1;
 	});
-	return { clips: clips.length, collapsing };
+	return { clips: clips.length, collapsing, framed: clipsTimedInFrames(world, clips) };
 }
 
 /**
@@ -119,14 +153,14 @@ export function planTimebaseChange(world: World, rate: Rational): TimebasePlan {
 export type TimebaseStep =
 	| { kind: 'none' }
 	| { kind: 'apply' }
-	| { kind: 'confirm'; clips: number }
+	| { kind: 'confirm'; clips: number; framed: Entity[] }
 	| { kind: 'refuse'; collapsing: Entity[] };
 
 export function timebaseStep(world: World, rate: Rational): TimebaseStep {
 	if (sameFrameRate(rate, frameRateOf(world))) return { kind: 'none' };
 	const plan = planTimebaseChange(world, rate);
 	if (plan.collapsing.length) return { kind: 'refuse', collapsing: plan.collapsing };
-	return plan.clips ? { kind: 'confirm', clips: plan.clips } : { kind: 'apply' };
+	return plan.clips ? { kind: 'confirm', clips: plan.clips, framed: plan.framed } : { kind: 'apply' };
 }
 
 /** What a clip is called in a message: its name, else what it is. */
@@ -140,6 +174,18 @@ export function listClipNames(clips: readonly Entity[]): string {
 	const more = clips.length - names.length;
 	if (more > 0) return `${names.join(', ')} and ${more} more`;
 	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+}
+
+/**
+ * What the confirmation says a change of rate does to the cut: a time in
+ * seconds keeps its place, and the clips timed in frames are named, since
+ * they keep their count instead and so move.
+ */
+export function timebaseChangeNote(framed: readonly Entity[]): string {
+	const seconds = 'Cuts snap to the nearest frame at the new rate. Times written in seconds keep their place, so changing back puts them where they were.';
+	if (!framed.length) return seconds;
+	const one = framed.length === 1;
+	return `${seconds} ${listClipNames(framed)} ${one ? 'is' : 'are'} timed in frames ("45f"), which keep their count rather than their place, so ${one ? 'it moves' : 'they move'} with the rate.`;
 }
 
 /** How far a video's rate may sit from a standard one and still be taken for it: 0.1%. */
