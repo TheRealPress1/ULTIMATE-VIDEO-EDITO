@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLibrary, VideoAsset } from '@diffusionstudio/assets';
 import type { World } from 'koota';
-const mocks = vi.hoisted(() => ({ videoTrack: vi.fn(), canvases: vi.fn(), disposed: vi.fn(), sinks: [] as Array<{ poolSize?: number }> }));
+const mocks = vi.hoisted(() => ({ videoTrack: vi.fn(), canvases: vi.fn(), keyPacket: vi.fn(), disposed: vi.fn(), sinks: [] as Array<{ poolSize?: number }> }));
 vi.mock('mediabunny', async (original) => ({ ...await original<typeof import('mediabunny')>(),
   Input: class { getPrimaryVideoTrack = mocks.videoTrack; dispose() { mocks.disposed(); } },
-  EncodedPacketSink: class {},
+  EncodedPacketSink: class { getKeyPacket = mocks.keyPacket; },
   CanvasSink: class { canvases = mocks.canvases; constructor(_track: unknown, options: { poolSize?: number }) { mocks.sinks.push(options); } },
 }));
 vi.mock('../../../../packages/runtime/src/media/keyframe-index', () => ({ getKeyframeIndex: () => ({ floor: () => null }) }));
@@ -32,6 +32,8 @@ class Frame {
   close() {}
 }
 const micros = (index: number) => Math.round((index / FPS) * 1e6);
+/** The keyframe at or before `seconds` of a source with one every `gop` frames, as the container's index gives it. */
+const keyframeEvery = (gop: number) => async (seconds: number) => ({ timestamp: (Math.floor(Math.round(seconds * FPS) / gop) * gop) / FPS });
 
 // What the export's reader yields from a seek on: every frame from there, at full size.
 async function* fullFrames(start: number) {
@@ -53,10 +55,45 @@ async function open(asset = clip(), proxy?: VideoAsset) {
   buffer.packetSink = { getKeyPacket: async () => null } as unknown as typeof buffer.packetSink;
   return buffer;
 }
-type Inner = { frameCallback(frame: Frame): void; shownFrame: number };
+type Inner = { frameCallback(frame: Frame): void; shownFrame: number; holds: Map<number, number> };
 const decoded = (buffer: VideoBuffer, ...indices: number[]) => indices.forEach((index) => (buffer as unknown as Inner).frameCallback(new Frame(micros(index))));
 const shown = (buffer: VideoBuffer) => (buffer as unknown as Inner).shownFrame;
+const holds = (buffer: VideoBuffer) => (buffer as unknown as Inner).holds;
 const picture = (buffer: VideoBuffer) => buffer.toBitmap() as unknown as Canvas | null;
+
+/**
+ * A decoder taking 12 ms over each picture. With `reorder`, a picture comes out only once that many
+ * more chunks are in, as a decoder of B-frames keeps its last ones until more packets push them out.
+ */
+function stubDecoder(reorder = 0) {
+  vi.stubGlobal('VideoDecoder', class {
+    static isConfigSupported = async () => ({ supported: true });
+    state = 'unconfigured'; decodeQueueSize = 0;
+    held: number[] = []; run = 0;
+    constructor(private readonly init: { output(frame: Frame): void }) {}
+    addEventListener() {}
+    configure() { this.state = 'configured'; }
+    reset() { this.state = 'unconfigured'; this.held = []; this.run++; }
+    close() { this.state = 'closed'; }
+    async flush() { this.release(0); }
+    decode(chunk: { timestamp: number }) { this.held.push(chunk.timestamp); this.release(reorder); }
+    release(keep: number) {
+      const run = this.run;
+      for (const timestamp of this.held.splice(0, Math.max(0, this.held.length - keep))) {
+        setTimeout(() => { if (this.state === 'configured' && this.run === run) this.init.output(new Frame(timestamp)); }, 12);
+      }
+    }
+  });
+}
+/** Hands `buffer` the packets of its ten-second clip, a keyframe every 30, leaving out the frames in `missing`. */
+function feed(buffer: VideoBuffer, missing = new Set<number>()) {
+  const packet = (index: number) => ({ type: index % 30 === 0 ? 'key' : 'delta', timestamp: index / FPS, microsecondTimestamp: micros(index),
+    toEncodedVideoChunk: () => ({ type: index % 30 === 0 ? 'key' : 'delta', timestamp: micros(index) }) });
+  buffer.packetSink = {
+    getKeyPacket: async (seconds: number) => packet(Math.floor(Math.round(seconds * FPS) / 30) * 30),
+    packets: async function* (start: { timestamp: number }) { for (let i = Math.round(start.timestamp * FPS); i < 300; i++) if (!missing.has(i)) yield packet(i); },
+  } as unknown as typeof buffer.packetSink;
+}
 
 beforeEach(() => {
   vi.stubGlobal('OffscreenCanvas', Canvas);
@@ -64,6 +101,7 @@ beforeEach(() => {
   vi.stubGlobal('VideoDecoder', class { static isConfigSupported = async () => ({ supported: true }); });
   mocks.videoTrack.mockResolvedValue({ getFirstTimestamp: async () => 0, getDecoderConfig: async () => ({ codec: 'avc1' }), rotation: 0 });
   mocks.canvases.mockImplementation(fullFrames);
+  mocks.keyPacket.mockImplementation(keyframeEvery(30));
   mocks.sinks.length = 0;
   takePreviewPaints();
 });
@@ -201,30 +239,90 @@ describe('the picture of a 4K clip while paused', () => {
     await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ width: 3840, picture: 299 }));
     expect(picture(buffer)).toMatchObject({ width: 3840, picture: 299 });
   });
+
+  it('starts its reader again at the keyframe before a far jump, rather than drawing every frame up to it', async () => {
+    const pulled: number[] = [];
+    mocks.canvases.mockImplementation(async function* (start: number) {
+      for await (const frame of fullFrames(start)) { pulled.push(frame.canvas.frame); yield frame; }
+    });
+    const buffer = await open();
+    buffer.setStill(true);
+    buffer.seekTo(10, FPS);
+    await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ picture: 10 }));
+
+    pulled.length = 0;
+    buffer.seekTo(290, FPS);
+    await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ width: 3840, picture: 290 }));
+    expect(pulled).toEqual([290]);
+    expect(mocks.canvases).toHaveBeenCalledTimes(2);
+  });
+
+  it('walks on to a far frame when no keyframe lies between, since starting again would decode from further back', async () => {
+    // One keyframe for the whole clip, at frame 0.
+    mocks.keyPacket.mockImplementation(keyframeEvery(300));
+    const buffer = await open();
+    buffer.setStill(true);
+    buffer.seekTo(10, FPS);
+    await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ picture: 10 }));
+
+    buffer.seekTo(200, FPS);
+    await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ picture: 200 }));
+    expect(mocks.canvases).toHaveBeenCalledOnce();
+  });
+
+  it('stops walking to a frame the playhead has left, and decodes the one it rests on now', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.keyPacket.mockImplementation(keyframeEvery(300));
+    // 40 ms over each frame at full resolution.
+    const pulled: number[] = [];
+    mocks.canvases.mockImplementation(async function* (start: number) {
+      for await (const frame of fullFrames(start)) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        pulled.push(frame.canvas.frame);
+        yield frame;
+      }
+    });
+    const buffer = await open();
+    buffer.setStill(true);
+    buffer.seekTo(10, FPS);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(buffer.stillCanvas).toMatchObject({ picture: 10 });
+
+    // Walking the 280 frames would take longer than a paused clip keeps its decoder.
+    buffer.seekTo(290, FPS);
+    await vi.advanceTimersByTimeAsync(1000);
+    buffer.seekTo(20, FPS);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(buffer.stillCanvas).toMatchObject({ width: 3840, picture: 20 });
+    expect(pulled.length).toBeLessThan(40);
+  });
+
+  it('ends the reader it leaves behind at each step back, and its last one when playback starts', async () => {
+    let started = 0;
+    let ended = 0;
+    mocks.canvases.mockImplementation(async function* (start: number) {
+      started++;
+      try { yield* fullFrames(start); } finally { ended++; }
+    });
+    const buffer = await open();
+    buffer.setStill(true);
+    for (const frame of [200, 150, 100, 50]) {
+      buffer.seekTo(frame, FPS);
+      await vi.waitFor(() => expect(buffer.stillCanvas).toMatchObject({ picture: frame }));
+    }
+    expect({ started, ended }).toEqual({ started: 4, ended: 3 });
+
+    buffer.setStill(false);
+    await vi.waitFor(() => expect(ended).toBe(4));
+  });
 });
 
 describe('decode times', () => {
   it('are measured from a chunk going in to its frame coming out', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-    // A decoder that takes 12 ms over every chunk.
-    vi.stubGlobal('VideoDecoder', class {
-      static isConfigSupported = async () => ({ supported: true });
-      state = 'unconfigured'; decodeQueueSize = 0;
-      constructor(private readonly init: { output(frame: Frame): void }) {}
-      addEventListener() {}
-      configure() { this.state = 'configured'; }
-      reset() { this.state = 'unconfigured'; }
-      close() { this.state = 'closed'; }
-      async flush() {}
-      decode(chunk: { timestamp: number }) { setTimeout(() => { if (this.state === 'configured') this.init.output(new Frame(chunk.timestamp)); }, 12); }
-    });
-    const packet = (index: number) => ({ type: index % 30 === 0 ? 'key' : 'delta', timestamp: index / FPS, microsecondTimestamp: micros(index),
-      toEncodedVideoChunk: () => ({ type: index % 30 === 0 ? 'key' : 'delta', timestamp: micros(index) }) });
+    stubDecoder();
     const buffer = await open();
-    buffer.packetSink = {
-      getKeyPacket: async (seconds: number) => packet(Math.floor(Math.round(seconds * FPS) / 30) * 30),
-      packets: async function* (start: { timestamp: number }) { for (let i = Math.round(start.timestamp * FPS); i < 300; i++) yield packet(i); },
-    } as unknown as typeof buffer.packetSink;
+    feed(buffer);
 
     buffer.seekTo(0, FPS);
     await vi.advanceTimersByTimeAsync(500);
@@ -232,6 +330,72 @@ describe('decode times', () => {
     const { decodeMs } = takePreviewPaints();
     expect(decodeMs.length).toBeGreaterThan(10);
     expect(new Set(decodeMs)).toEqual(new Set([12]));
+  });
+
+  it('leave out the time a decoder keeps a frame waiting for the next packets', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    stubDecoder(2);
+    const buffer = await open();
+    feed(buffer);
+    buffer.seekTo(0, FPS);
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Playing at 1x, the cache is filled ahead a few frames at a time, and the decoder keeps its
+    // last two frames through each wait.
+    for (let frame = 1; frame <= 120; frame++) {
+      buffer.seekTo(frame, FPS);
+      await vi.advanceTimersByTimeAsync(33);
+    }
+
+    const { decodeMs } = takePreviewPaints();
+    expect(decodeMs.length).toBeGreaterThan(60);
+    expect(new Set(decodeMs)).toEqual(new Set([12]));
+  });
+});
+
+describe('the frames counted late while playing', () => {
+  it('leave out a frame a variable-rate source holds, which is shown in place of a later neighbour', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    stubDecoder();
+    const buffer = await open();
+    // A screen recording that stood still for a third of a second: no frames of its own from 40 to 49.
+    feed(buffer, new Set(Array.from({ length: 10 }, (_, i) => 40 + i)));
+    buffer.seekTo(30, FPS);
+    await vi.advanceTimersByTimeAsync(500);
+    takePreviewPaints();
+
+    const pictures: number[] = [];
+    for (let frame = 31; frame <= 60; frame++) {
+      buffer.seekTo(frame, FPS);
+      await vi.advanceTimersByTimeAsync(1000 / FPS);
+      buffer.toBitmap();
+      pictures.push(shown(buffer));
+    }
+
+    expect(pictures).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, ...Array(10).fill(39), ...Array.from({ length: 11 }, (_, i) => 50 + i)]);
+    expect(takePreviewPaints()).toMatchObject({ exact: 30, late: 0 });
+  });
+
+  it('still count the picture from before while a constant-rate source decodes, and find no gap where a decoder started again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    stubDecoder();
+    const buffer = await open();
+    feed(buffer);
+    buffer.seekTo(30, FPS);
+    await vi.advanceTimersByTimeAsync(500);
+    buffer.toBitmap();
+    takePreviewPaints();
+
+    // A jump the cache has not reached: the frame from before stays up until the decoder catches up.
+    buffer.seekTo(100, FPS);
+    buffer.toBitmap();
+    expect(shown(buffer)).toBe(30);
+    await vi.advanceTimersByTimeAsync(100);
+    buffer.toBitmap();
+    expect(shown(buffer)).toBe(100);
+    expect(takePreviewPaints()).toMatchObject({ exact: 1, late: 1 });
+    // The decoder started again at frame 90, after handing back 49: that is no gap in the source.
+    expect(holds(buffer).size).toBe(0);
   });
 });
 

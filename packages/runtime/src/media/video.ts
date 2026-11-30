@@ -114,11 +114,14 @@ const MAX_DECODE_SAMPLES = 120;
 
 /** What the preview's video paints showed while playing, since `takePreviewPaints` last looked. */
 export type PreviewPaints = {
-	/** Paints of the frame the playhead asked for. */
+	/** Paints of the frame the playhead asked for, or of the one a variable-rate source holds there. */
 	exact: number;
 	/** Paints of another: a neighbour within the tolerance, the picture held from before, or none yet. */
 	late: number;
-	/** Milliseconds from a chunk going into a preview decoder to its frame coming out, in order. */
+	/**
+	 * Milliseconds a preview decoder took over each frame it handed back, in order: from its chunk
+	 * going in, or for one the decoder kept while no packets came, from when they came again.
+	 */
 	decodeMs: number[];
 };
 
@@ -200,6 +203,13 @@ export class VideoBuffer {
 	private shownFrame = -1;
 
 	/**
+	 * Source frames whose next frame lies more than one index on, each with that next one. A
+	 * variable-rate source (a screen recording, a phone clip that dropped frames) has no picture of
+	 * its own in between, so the earlier frame is held there: it is the right picture, not a late one.
+	 */
+	private readonly holds = new Map<number, number>();
+
+	/**
 	 * Whether the playhead is paused on this clip (see `setStill`). The frame on screen is then
 	 * the one being looked at: it is shown exactly, and at the source's full resolution.
 	 */
@@ -261,12 +271,14 @@ export class VideoBuffer {
 		}
 	}
 
-	private frameCallback(frame: VideoFrame) {
+	/** `previous` is the timestamp of the frame the decoder handed back before this one, if it is still on the same run. */
+	private frameCallback(frame: VideoFrame, previous: number | null = null) {
 		if (this.mode !== 'alive') return;
 		const timestampSeconds = frame.timestamp / 1e6;
 		const frameIndex = this.secondsToFrames(timestampSeconds);
 		this.cache.insert(frame, frameIndex);
 		this.isDirty = true;
+		if (previous !== null) this.recordHold(this.secondsToFrames(previous / 1e6), frameIndex);
 
 		// A scrub keyframe takes over the preview the moment it lands, and only then:
 		// matching on the index keeps frames from an abandoned fill out of the display.
@@ -279,6 +291,26 @@ export class VideoBuffer {
 		if (awaited || Math.abs(frameIndex - this.currentFrame) <= DISPLAY_TOLERANCE_FRAMES) {
 			this.decoderFailures = 0;
 		}
+	}
+
+	/** Notes the frames a variable-rate source has none of between two that came out one after the other. */
+	private recordHold(from: number, until: number) {
+		if (until <= from + 1) return;
+		this.holds.set(from, until);
+
+		// Only the frames that can still go up need theirs.
+		if (this.holds.size <= this.cache.config.count) return;
+		for (const held of this.holds.keys()) {
+			if (held !== this.shownFrame && !this.cache.has(held)) this.holds.delete(held);
+		}
+	}
+
+	/** The cached frame a variable-rate source holds at `frame`, which has no picture of its own. */
+	private heldFrame(frame: number): number | undefined {
+		for (const [from, until] of this.holds) {
+			if (from < frame && frame < until && this.cache.has(from)) return from;
+		}
+		return undefined;
 	}
 
 	public seekTo(frame: number, frameRate: number): undefined {
@@ -569,6 +601,7 @@ export class VideoBuffer {
 
 			if (generation !== this.seekGeneration || packet.timestamp >= untilSecs) break;
 		}
+		this.queue.endFill();
 	}
 
 	/**
@@ -618,8 +651,9 @@ export class VideoBuffer {
 			.then(async () => {
 				if (generation !== this.stillGeneration) return;
 				const reader = this.stillReader ??= new VideoExporter(this.asset, 1);
-				// A clip held on its end can ask for one frame past the source's last.
-				await reader.seekTo(Math.min(target, this.lastFrameIndex), this.asset.frameRate);
+				// A clip held on its end can ask for one frame past the source's last. A newer request
+				// stops the walk, so it never waits on a frame nobody is looking at any more.
+				await reader.seekTo(Math.min(target, this.lastFrameIndex), this.asset.frameRate, () => generation !== this.stillGeneration);
 				const picture = reader.toBitmap();
 				if (generation !== this.stillGeneration || !picture) return;
 
@@ -659,7 +693,9 @@ export class VideoBuffer {
 		const bitmap = this.paint();
 		// Counted while playing only: paused, a clip waits for its exact frame on purpose.
 		if (!this.still) {
-			const exact = bitmap !== null && this.shownFrame === this.currentFrame;
+			const shown = this.shownFrame;
+			const heldUntil = this.holds.get(shown) ?? shown + 1;
+			const exact = bitmap !== null && shown <= this.currentFrame && this.currentFrame < heldUntil;
 			if (exact) previewPaints.exact++;
 			else previewPaints.late++;
 		}
@@ -675,8 +711,9 @@ export class VideoBuffer {
 
 		if (this.isDirty && this.displayFrame >= 0) {
 			// Paused, a neighbour would pass for the frame being looked at, so only that one will do.
+			// A frame the source holds is that frame's own picture, and beats a later neighbour.
 			const tolerance = this.still ? 0 : DISPLAY_TOLERANCE_FRAMES;
-			const nearest = this.cache.findNearest(this.displayFrame, tolerance);
+			const nearest = this.heldFrame(this.displayFrame) ?? this.cache.findNearest(this.displayFrame, tolerance);
 			const tile = nearest === undefined ? undefined : this.cache.findTile(nearest);
 			const ctx = this.ctx;
 
@@ -806,12 +843,22 @@ class VideoDecoderQueue {
 	private config: VideoDecoderConfig | null = null;
 	private decoder: VideoDecoder | null = null;
 	private resolver: ReturnType<typeof Promise.withResolvers> | null = null;
-	private callback: (frame: VideoFrame) => void;
+	private callback: (frame: VideoFrame, previous: number | null) => void;
 	public lastSubmitted: EncodedPacket | null = null;
-	/** The chunks the decoder has not handed back yet, by timestamp in microseconds, each with when it went in. */
+	/**
+	 * The chunks the decoder has not handed back yet, by timestamp in microseconds, each with when
+	 * the decoder had what it needed to decode it: when it went in, or when packets came again for
+	 * one it kept between two fills, when the next began (see `endFill`).
+	 */
 	public readonly inFlight = new Map<number, number>();
+	/**
+	 * The frame handed back last since the decoder started or was reset, in microseconds. Frames
+	 * come out in presentation order, so the source has none between it and the next.
+	 */
+	private lastOutput: number | null = null;
+	private betweenFills = false;
 
-	public constructor(callback: (frame: VideoFrame) => void, private readonly onError?: (error?: unknown) => void) {
+	public constructor(callback: (frame: VideoFrame, previous: number | null) => void, private readonly onError?: (error?: unknown) => void) {
 		this.callback = callback;
 	}
 
@@ -830,7 +877,18 @@ class VideoDecoderQueue {
 		this.resolver?.resolve(null);
 		this.resolver = null;
 		this.lastSubmitted = null;
+		this.lastOutput = null;
 		this.inFlight.clear();
+	}
+
+	/**
+	 * The fill feeding the decoder has ended. A decoder keeps its last frames until more packets
+	 * push them out, so the chunks still in it wait for the next fill rather than being decoded, and
+	 * their decode time counts from when it begins. A decoder still at work on them that long after
+	 * (four frames or more, while playing) is behind enough for the meter's light to show.
+	 */
+	public endFill() {
+		this.betweenFills = true;
 	}
 
 	private handleOutput(frame: VideoFrame) {
@@ -838,6 +896,8 @@ class VideoDecoderQueue {
 		const submittedAt = this.inFlight.get(frame.timestamp);
 		if (submittedAt !== undefined) recordDecodeTime(performance.now() - submittedAt);
 		this.inFlight.delete(frame.timestamp);
+		const previous = this.lastOutput;
+		this.lastOutput = frame.timestamp;
 
 		for (const micros of this.inFlight.keys()) {
 			if (micros < frame.timestamp) {
@@ -845,7 +905,7 @@ class VideoDecoderQueue {
 			}
 		}
 
-		this.callback(frame);
+		this.callback(frame, previous);
 		frame.close();
 	}
 
@@ -911,6 +971,12 @@ class VideoDecoderQueue {
 			this.resolver = Promise.withResolvers();
 		}
 
+		if (this.betweenFills) {
+			this.betweenFills = false;
+			const now = performance.now();
+			for (const micros of this.inFlight.keys()) this.inFlight.set(micros, now);
+		}
+
 		try {
 			this.decoder.decode(packet.toEncodedVideoChunk());
 		} catch (e) {
@@ -945,6 +1011,7 @@ class VideoDecoderQueue {
 		this.resolver?.resolve(null);
 		this.decoder = null;
 		this.lastSubmitted = null;
+		this.lastOutput = null;
 		this.resolver = null;
 		this.inFlight.clear();
 	}
@@ -959,7 +1026,10 @@ export class VideoExporter {
 	public initialized: Promise<void>;
 
 	private input: Input | null = null;
+	private track: InputVideoTrack | null = null;
 	private canvasSink: CanvasSink | null = null;
+	/** Looks up keyframes for a far jump; made on the first one, which an export rarely takes. */
+	private keySink: EncodedPacketSink | null = null;
 	private iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null = null;
 	private currentCanvas: WrappedCanvas | null = null;
 	private firstTimestamp: number = 0;
@@ -989,6 +1059,7 @@ export class VideoExporter {
 			const firstTimestamp = await track.getFirstTimestamp();
 			if (this.disposed) return;
 			this.firstTimestamp = Math.max(0, firstTimestamp ?? 0);
+			this.track = track;
 			this.canvasSink = new CanvasSink(track, { poolSize: this.poolSize });
 		} catch (e) {
 			console.error('Error initializing video exporter', e);
@@ -997,7 +1068,11 @@ export class VideoExporter {
 		}
 	}
 
-	public async seekTo(frame: number, frameRate: number): Promise<void> {
+	/**
+	 * Reads the frame at `frame`. `isStale` lets a caller that no longer wants it (a paused preview
+	 * the playhead has left) stop the walk to it partway; the reader then rests wherever it got to.
+	 */
+	public async seekTo(frame: number, frameRate: number, isStale?: () => boolean): Promise<void> {
 		await this.initialized;
 
 		assert(this.canvasSink, 'Video decoder is unavailable');
@@ -1009,7 +1084,9 @@ export class VideoExporter {
 
 		if (targetFrame === lastFrame) return;
 
-		if (!this.iterator || targetFrame < lastFrame) {
+		if (!this.iterator || targetFrame < lastFrame || await this.keyframeBetween(lastFrame, targetFrame)) {
+			// Until it is ended, the iterator left behind keeps its decoder open and the frames it decoded ahead.
+			await this.iterator?.return();
 			this.iterator = this.canvasSink?.canvases(this.framesToSeconds(targetFrame)) ?? null;
 		}
 		if (!this.iterator) return;
@@ -1024,8 +1101,22 @@ export class VideoExporter {
 			if (this.secondsToFrames(value.timestamp) >= targetFrame) {
 				break;
 			}
+			if (isStale?.()) return;
 		}
 		assert(this.currentCanvas, `No video frame could be decoded at ${(frame / frameRate).toFixed(3)}s`);
+	}
+
+	/**
+	 * Whether `targetFrame` lies far ahead of `lastFrame`, past a keyframe the reader has not reached.
+	 * A decoder started at that keyframe hands back only the target, where walking on would draw
+	 * every frame in between at full size. A step as short as an export's walks on without asking.
+	 */
+	private async keyframeBetween(lastFrame: number, targetFrame: number): Promise<boolean> {
+		if (targetFrame - lastFrame <= FORWARD_BIAS_FRAMES || !this.track) return false;
+
+		this.keySink ??= new EncodedPacketSink(this.track);
+		const key = await this.keySink.getKeyPacket(this.framesToSeconds(targetFrame), { metadataOnly: true });
+		return !!key && this.secondsToFrames(key.timestamp) > lastFrame;
 	}
 
 	private framesToSeconds(frames: number) {
