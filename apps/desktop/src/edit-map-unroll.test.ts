@@ -281,8 +281,13 @@ const VOLUME = undefined;
     expect(result.unrolled).toEqual([`${FILE}:clip`]);
   });
 
-  it("agrees with the compile on what the list is", async () => {
-    const text = project(MAP);
+  // Babel keeps no parentheses as nodes, ts-morph does: the two have to read them alike.
+  it.each([
+    ["written plainly", MAP],
+    ["in parentheses", `{(${MAP.slice(1, -1)})}`],
+    ["called through parentheses", MAP.replace("SHOTS.map(", "(SHOTS.map)(")],
+  ])("agrees with the compile on what the list is, %s", async (_, list) => {
+    const text = project(list);
     await write(text);
     const stamp = (await compiledStamps(text)).clip!;
     expect(mapDecline(stamp)).toBeUndefined();
@@ -291,6 +296,11 @@ const VOLUME = undefined;
     const result = await applyEdits({ dir, strict: true }, [{ kind: "unroll", source: `${FILE}:clip`, loop: stamp, iterations: rendered() }]);
 
     expect(result.unrolled).toEqual([`${FILE}:clip`]);
+    expect(await read()).toBe(project([
+      `<video id="clip" src="a.mp4" start={0} end={3} sourceIn={0} />`,
+      `<video id="clip-2" src="b.mp4" start={3} end={7} sourceIn={20.004} />`,
+      `<video id="clip-3" src="c.mp4" start={7} end={12.367} sourceIn={1.5} />`,
+    ].join("\n        ")));
   });
 });
 

@@ -349,12 +349,26 @@ type Loop = { kind: "for"; node: JsxElement } | { kind: "map"; node: CallExpress
 const isLoopElement = (node: Node): node is JsxElement =>
   node.isKind(SyntaxKind.JsxElement) && isLoopTag(tagName(node.getOpeningElement()));
 
-/** `xs.map(...)`, not `xs?.map(...)` or `xs["map"](...)`: the calls `./source` recognizes too. */
+/**
+ * Past the parentheses around `node`, inward (`outward`: to what holds them).
+ * Babel, which `./source` reads the same code with, keeps none of them in
+ * its tree, so where they are must not change what the writer finds.
+ */
+function unparenthesized(node: Node, outward = false): Node | undefined {
+  let at: Node | undefined = node;
+  while (at?.isKind(SyntaxKind.ParenthesizedExpression)) at = outward ? at.getParent() : at.getExpression();
+  return at;
+}
+
+/** `xs.map(...)` or `(xs.map)(...)`, not `xs?.map(...)` or `xs["map"](...)`: the calls `./source` recognizes too. */
 function isMapCall(node: Node): node is CallExpression {
   const call = node.asKind(SyntaxKind.CallExpression);
-  const callee = call?.getExpression().asKind(SyntaxKind.PropertyAccessExpression);
+  const callee = call && unparenthesized(call.getExpression())?.asKind(SyntaxKind.PropertyAccessExpression);
   return !!call && !!callee && !call.hasQuestionDotToken() && !callee.hasQuestionDotToken() && callee.getName() === "map";
 }
+
+/** What a `.map` is written in, parentheses aside: in a placed one, the `{…}` its copies take the place of. */
+const holderOf = (call: CallExpression): Node | undefined => unparenthesized(call.getParentOrThrow(), true);
 
 /** The callback of a `.map`, when it is written out in the call. */
 function mapCallback(call: CallExpression): LoopCallback | undefined {
@@ -458,7 +472,7 @@ function bodyShape(node: Node): BodyShape {
 
 /** A loop as `./spell-shape` reads it; `./source` reads a `.map` the same way with Babel. */
 function loopShape(loop: Loop): LoopShape {
-  const holder = loop.node.getParent();
+  const holder = loop.kind === "map" ? holderOf(loop.node) : undefined;
   const placed = loop.kind === "for" || (
     holder?.isKind(SyntaxKind.JsxExpression) === true
     && (holder.getParent()?.isKind(SyntaxKind.JsxElement) === true || holder.getParent()?.isKind(SyntaxKind.JsxFragment) === true)
@@ -1325,7 +1339,7 @@ class SourceWriter {
     // setting it does not learn from the file on its own.
     matchIndentation(sourceFile);
     // What the copies take the place of: the loop element, or the `{…}` the `.map` is written in.
-    const replaced = loop.kind === "for" ? loop.node : loop.node.getParentOrThrow();
+    const replaced = loop.kind === "for" ? loop.node : holderOf(loop.node)!;
     const indent = replaced.getIndentationText();
 
     // Each copy: the roots' text at the loop's indentation, with the ids of

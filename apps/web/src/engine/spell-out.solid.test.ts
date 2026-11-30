@@ -183,6 +183,12 @@ const clips = kept.map((range) => {
       'clip',
     ],
     [
+      'written in parentheses',
+      `{(SHOTS.map((shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} />))}`,
+      SHOTS,
+      'clip',
+    ],
+    [
       'over items that leave a field out',
       `{SHOTS.map((shot) => <video id="clip" src={shot.src} start={shot.start} end={shot.end} sourceIn={shot.sourceIn} muted={shot.muted} />)}`,
       `const SHOTS: { src: string; start: number; end: number; sourceIn?: number; muted?: boolean }[] = [
