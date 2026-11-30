@@ -13,6 +13,8 @@
 
 import { COMPOSITION_TAGS, ID_ATTR, INSPECT_TAG, INSPECT_TYPES, LOOP_ATTR, SOURCE_ATTR, formatSource, isCompositionTag, isLoopTag } from "@diffusionstudio/jsx";
 
+import { formatLoop } from "./loop-stamp";
+
 import type { NodePath, PluginObj, types as t } from "@babel/core";
 import type { InspectDeclaration, InspectType } from "@diffusionstudio/jsx";
 
@@ -367,7 +369,7 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
     visitor: {
       // Stamped up front: Solid's transform replaces whole JSX trees, so by the
       // time a nested element would be visited normally it no longer exists.
-      Program(program) {
+      Program(program, state) {
         // Components and DOM tags are counted but not stamped: a position means
         // "the nth element in this file", and skipping some would make that
         // depend on which ones are composition elements today.
@@ -375,6 +377,21 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
         // Loops are addressed by their position too, since nothing else names
         // them; visited before what they contain, so it is known by then.
         const positions = new WeakMap<t.JSXElement, number>();
+        // And by what they said, which the writer checks before it spells one
+        // out (see `./loop-stamp`). Read off the text being compiled: nothing
+        // has rewritten the tree yet, so every node still has its place in it.
+        const loops = new WeakMap<t.JSXElement, string>();
+        const loopStamp = (loop: t.JSXElement): string | undefined => {
+          const position = positions.get(loop);
+          if (position === undefined) return undefined;
+          let stamp = loops.get(loop);
+          if (stamp === undefined) {
+            const text = loop.start == null || loop.end == null ? "" : state.file.code.slice(loop.start, loop.end);
+            stamp = formatLoop(file, position, text);
+            loops.set(loop, stamp);
+          }
+          return stamp;
+        };
 
         program.traverse({
           JSXElement(path) {
@@ -392,11 +409,14 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
             const loop = path.findParent(
               (parent) => parent.isJSXElement() && isLoopTag(jsxTagName(parent.node) ?? ""),
             );
-            const loopPosition = loop ? positions.get(loop.node as t.JSXElement) : undefined;
+            const loopSource = loop ? loopStamp(loop.node as t.JSXElement) : undefined;
 
             // An element that names itself keeps that name; the position is the
             // fallback for elements nothing has had to write to yet. The id is
             // removed on the way through, so it never reaches a host as a prop.
+            // Only a string names an element — what an expression comes to is
+            // known once the project runs, long after this — and of several
+            // the last does, as the writer reads them too (see `idOf` in `./edit`).
             let locator: string | number = position;
             opening.attributes = opening.attributes.filter((attribute) => {
               if (
@@ -417,11 +437,11 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
               ),
             );
 
-            if (loopPosition !== undefined) {
+            if (loopSource !== undefined) {
               opening.attributes.push(
                 types.jsxAttribute(
                   types.jsxIdentifier(LOOP_ATTR),
-                  types.stringLiteral(formatSource(file, loopPosition)),
+                  types.stringLiteral(loopSource),
                 ),
               );
             }

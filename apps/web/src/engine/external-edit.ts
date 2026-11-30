@@ -103,9 +103,12 @@ const REMOVABLE_PROPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * How far apart two numbers may be and still be the same value: the file keeps
- * two decimals (see the writer), so a value the editor has since changed and
- * the file has rounded is not a change someone else made.
+ * How far apart two numbers may be and still be the same value: the file
+ * rounds what the editor writes (to the microsecond, see the writer), so a
+ * value the editor has since changed and the file has rounded is not a change
+ * someone else made. Kept as wide as when the writer kept two decimals: a
+ * difference that small shows nowhere, and an update in place that took it
+ * for one would be a step in the history for nothing.
  */
 const TOLERANCE = 0.005 + 1e-9;
 

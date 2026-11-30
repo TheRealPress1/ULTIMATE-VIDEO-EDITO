@@ -7,11 +7,12 @@ import { randomInt } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { IndentationText, Project, SyntaxKind } from "ts-morph";
+import { IndentationText, Project, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { ID_ATTR, INSPECT_TAG, formatSource, isCompositionTag, isLoopTag, parseSource } from "@diffusionstudio/jsx";
 
 import { writeFileAtomic } from "./atomic";
+import { digestOf, loopDigest } from "./loop-stamp";
 
 import type { PropValue } from "@diffusionstudio/jsx";
 import type {
@@ -36,6 +37,7 @@ import type {
   SourceRemove,
   SourceUnroll,
   SourceVariable,
+  UnrollDecline,
   WriteResult,
 } from "./edit-types";
 
@@ -76,8 +78,26 @@ const tagName = (tag: JsxTag): string => tag.getTagNameNode().getText();
 const attributeOf = (tag: JsxTag, name: string): JsxAttribute | undefined =>
   tag.getAttribute(name)?.asKind(SyntaxKind.JsxAttribute);
 
+/**
+ * The attribute an element is named by: the last `id` it carries that is a
+ * string, which is the one the compile stamps it with (see `sourcePlugin` in
+ * `./source`). An `id` written as an expression names nothing — the compile
+ * drops it unread — so an element with only one of those has no name yet, and
+ * is given one beside it (see `stampFile`) once rather than at every compile.
+ */
+function idAttributeOf(tag: JsxTag): JsxAttribute | undefined {
+  let named: JsxAttribute | undefined;
+  for (const attribute of tag.getAttributes()) {
+    const candidate = attribute.asKind(SyntaxKind.JsxAttribute);
+    if (candidate?.getNameNode().getText() === ID_ATTR && candidate.getInitializer()?.isKind(SyntaxKind.StringLiteral)) {
+      named = candidate;
+    }
+  }
+  return named;
+}
+
 const idOf = (tag: JsxTag): string | undefined =>
-  attributeOf(tag, ID_ATTR)?.getInitializer()?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
+  idAttributeOf(tag)?.getInitializer()?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
 
 /**
  * Ids live in text, which can be copied, so two elements can end up claiming
@@ -127,14 +147,27 @@ function idAllocator(taken: Set<string>): () => string {
 // ---------------------------------------------------------------------------
 // Values
 
-const round = (value: number): number => Math.round(value * 100) / 100;
+/**
+ * Numbers go to the microsecond, the grain the runtime keeps time at
+ * (`CONONICAL_TIME_BASE` in @diffusionstudio/runtime): every frame of every
+ * rate it plays comes back from that as the frame it was, so a clip lands in
+ * the file where the canvas showed it. `String` leaves off the zeros the
+ * rounding leaves behind, so a value that was short reads as it did.
+ */
+const MICROSECONDS = 1e6;
+
+function exact(value: number): number {
+  const scaled = Math.round(value * MICROSECONDS);
+  // Past what a double can count in microseconds, a value is as exact as it gets.
+  return Number.isSafeInteger(scaled) ? scaled / MICROSECONDS : value;
+}
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 /** A prop value as the JavaScript that would have produced it. */
 function literalText(value: PropValue): string {
   if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number") return String(round(value));
+  if (typeof value === "number") return String(exact(value));
   if (typeof value === "boolean" || value === null) return String(value);
   if (Array.isArray(value)) return `[${value.map(literalText).join(", ")}]`;
 
@@ -342,6 +375,48 @@ function boundNames(callback: LoopCallback): Set<string> {
   return names;
 }
 
+/** An expression without what only a type checker reads into it: parentheses, `as`, `satisfies`, `!`. */
+function bare(node: Node): Node {
+  for (;;) {
+    if (
+      node.isKind(SyntaxKind.ParenthesizedExpression) ||
+      node.isKind(SyntaxKind.AsExpression) ||
+      node.isKind(SyntaxKind.SatisfiesExpression) ||
+      node.isKind(SyntaxKind.TypeAssertionExpression) ||
+      node.isKind(SyntaxKind.NonNullExpression)
+    ) {
+      node = node.getExpression();
+    } else {
+      return node;
+    }
+  }
+}
+
+/**
+ * How many items a loop renders, when the file says so without being run: an
+ * array written out as its `each`, or as a top-level `const` of this file its
+ * `each` names. Undefined for anything else — what a call, an import or a
+ * filter comes to, only a render can count.
+ */
+function countOf(sourceFile: SourceFile, loop: JsxElement): number | undefined {
+  const each = attributeOf(loop.getOpeningElement(), "each")?.getInitializer()?.asKind(SyntaxKind.JsxExpression)?.getExpression();
+  let list = each && bare(each);
+
+  if (list?.isKind(SyntaxKind.Identifier)) {
+    const declaration = sourceFile.getVariableDeclaration(list.getText());
+    const statement = declaration?.getVariableStatement();
+    if (!declaration || statement?.getParent() !== sourceFile || statement.getDeclarationKind() !== VariableDeclarationKind.Const) {
+      return undefined;
+    }
+    const initializer = declaration.getInitializer();
+    list = initializer && bare(initializer);
+  }
+
+  if (!list?.isKind(SyntaxKind.ArrayLiteralExpression)) return undefined;
+  const elements = list.getElements();
+  return elements.some((element) => element.isKind(SyntaxKind.SpreadElement)) ? undefined : elements.length;
+}
+
 /** Whether an attribute's value mentions any of `names`. */
 function mentions(attribute: JsxAttribute, names: Set<string>): boolean {
   const initializer = attribute.getInitializer();
@@ -494,11 +569,23 @@ interface FileWrite {
   skipped: string[];
   ids: Record<string, string>;
   unrolled: string[];
+  declined: Record<string, UnrollDecline>;
 }
 
 /** How an edit is named in `WriteResult.skipped`: its source, or the variable's `file:name`. */
 export const editLabel = (edit: SourceEdit): string =>
   edit.kind === "variable" ? formatSource(edit.file, edit.name) : edit.source;
+
+/** The sources an element edit leans on: the element it is addressed to, and where an insert or a move puts one. */
+const addresses = (edit: Exclude<SourceEdit, SourceVariable>): string[] =>
+  edit.kind === "insert" || edit.kind === "move"
+    ? [edit.source, edit.parent, ...(edit.before === undefined ? [] : [edit.before])]
+    : [edit.source];
+
+/** The sources an unroll's iterations name: the body's elements, and the copies the canvas has named for itself. */
+const loopSources = (edit: SourceUnroll): string[] =>
+  edit.iterations.flatMap((iteration) =>
+    Object.entries(iteration).flatMap(([source, { pending }]) => (pending ? [source, pending] : [source])));
 
 /**
  * The element a source names, resolved through the names this write has
@@ -645,6 +732,7 @@ class SourceWriter {
     const skipped: string[] = [];
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
+    const declined: Record<string, UnrollDecline> = {};
 
     // Grouped by file: one parse and one write per file, however many elements
     // of it an edit touched. An insert lives in its parent's file, and a
@@ -695,12 +783,14 @@ class SourceWriter {
       skipped.push(...written.skipped);
       Object.assign(ids, written.ids);
       unrolled.push(...written.unrolled);
+      Object.assign(declined, written.declined);
     }
 
     const result: WriteResult = {
       skipped,
       ...(Object.keys(ids).length ? { ids } : {}),
       ...(unrolled.length ? { unrolled } : {}),
+      ...(Object.keys(declined).length ? { declined } : {}),
     };
     if (this.context.strict && skipped.length) return { skipped, error: `Could not save all changes: ${skipped.join(', ')}` };
     if (this.context.commit) {
@@ -722,13 +812,24 @@ class SourceWriter {
     const skipped: string[] = [];
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
+    const declined: Record<string, UnrollDecline> = {};
     // The ids of everything the removes so far took out of the tree.
     const cut = new Set<string>();
+    // What the loops declined so far rendered, by the sources the canvas knows
+    // it by. An edit to one of them would be an edit to the loop, which the
+    // file still has (see `inLoop`): it goes with the loop instead of failing
+    // the write, and so does anything that would have been made under one.
+    const declinedSources = new Set<string>();
 
     try {
       for (const edit of entries) {
         if (edit.kind === "variable") {
           if (!this.setVariable(sourceFile, edit)) skipped.push(`${editLabel(edit)} (variable)`);
+          continue;
+        }
+
+        if (addresses(edit).some((source) => declinedSources.has(source))) {
+          if (edit.kind === "insert") declinedSources.add(edit.source);
           continue;
         }
 
@@ -748,8 +849,13 @@ class SourceWriter {
         }
 
         if (edit.kind === "unroll") {
-          if (this.unrollLoop(file, sourceFile, edit, ids, nextId)) unrolled.push(edit.source);
-          else skipped.push(`${edit.source} (loop)`);
+          const reason = this.unrollLoop(file, sourceFile, edit, ids, nextId);
+          if (reason === undefined) {
+            unrolled.push(edit.source);
+          } else {
+            declined[edit.source] = reason;
+            for (const source of loopSources(edit)) declinedSources.add(source);
+          }
           continue;
         }
 
@@ -813,7 +919,7 @@ class SourceWriter {
 
     // The tree an edit leaves behind answers for itself before it is printed.
     this.dropUnparsed([file]);
-    return this.files.has(file) ? { skipped, ids, unrolled } : undefined;
+    return this.files.has(file) ? { skipped, ids, unrolled, declined } : undefined;
   }
 
   /**
@@ -997,13 +1103,17 @@ class SourceWriter {
    * spreads those props came from. The first copy keeps the body's ids, the
    * rest are named afresh and answered for in `ids`.
    *
-   * False when the loop is not one the source can be asked to spell out: no
-   * loop around the element, a loop within a loop, a callback that computes
-   * rather than returns JSX, a body with anything but composition elements in
-   * it (a component's props are its own, and control flow renders on its own
-   * terms), an attribute that leans on the item and that the canvas did not
-   * report a value for, or an iteration the canvas knows less about than the
-   * body asks.
+   * Returns why it would not, and leaves the tree as it was, when the loop is
+   * not the one the canvas rendered any more (`stale`): the element is gone or
+   * out of its loop, the loop says something else than when it was compiled
+   * (see `SourceUnroll.loop`), or the file lists another number of items than
+   * the canvas has iterations. Also when it is not one the source can be asked
+   * to spell out (`unsupported`): a loop within a loop, a callback that
+   * computes rather than returns JSX, a body with anything but composition
+   * elements in it (a component's props are its own, and control flow renders
+   * on its own terms), an attribute that leans on the item and that the canvas
+   * did not report a value for, or an iteration the canvas knows less about
+   * than the body asks.
    */
   private unrollLoop(
     file: string,
@@ -1011,14 +1121,22 @@ class SourceWriter {
     edit: SourceUnroll,
     ids: Record<string, string>,
     nextId: () => string,
-  ): boolean {
+  ): UnrollDecline | undefined {
     const locator = locate(edit.source, ids)?.locator;
     const tag = locator === undefined ? undefined : findTag(sourceFile, locator);
     const loop = tag === undefined ? undefined : loopOf(elementOf(tag));
-    if (!tag || !loop || loopOf(loop)) return false;
+    if (!tag || !loop) return "stale";
+    // A stamp that carries no digest (one an older build made) says nothing
+    // the file can be held against, and spelling out from it could be just as
+    // stale: it is declined too.
+    const digest = digestOf(edit.loop);
+    if (digest === undefined || digest !== loopDigest(loop.getText())) return "stale";
+    const count = countOf(sourceFile, loop);
+    if (count !== undefined && count !== edit.iterations.length) return "stale";
+    if (loopOf(loop)) return "unsupported";
 
     const shape = loopBody(loop);
-    if (!shape) return false;
+    if (!shape) return "unsupported";
     const bound = boundNames(shape.callback);
 
     // What the canvas said, by id: every key must name an element of this file.
@@ -1027,21 +1145,21 @@ class SourceWriter {
       const byId = new Map<string, SourceIteration[string]>();
       for (const [source, record] of Object.entries(iteration)) {
         const address = parseSource(source);
-        if (address?.file !== file || typeof address.locator !== "string") return false;
+        if (address?.file !== file || typeof address.locator !== "string") return "unsupported";
         byId.set(address.locator, record);
       }
       iterations.push(byId);
     }
-    if (!iterations.length) return false;
+    if (!iterations.length) return "unsupported";
 
     // The body's top-level elements: the copies are their text.
     const roots: (JsxElement | JsxSelfClosingElement)[] = [];
     for (const child of shape.body.isKind(SyntaxKind.JsxFragment) ? shape.body.getJsxChildren() : [shape.body]) {
       if (isBlankText(child)) continue;
       if (child.isKind(SyntaxKind.JsxElement) || child.isKind(SyntaxKind.JsxSelfClosingElement)) roots.push(child);
-      else return false;
+      else return "unsupported";
     }
-    if (!roots.length) return false;
+    if (!roots.length) return "unsupported";
 
     // Checked before anything is touched: every element of the body is a named
     // composition element every iteration accounts for, holds only what a copy
@@ -1050,8 +1168,8 @@ class SourceWriter {
     const bodyIds: string[] = [];
     for (const bodyTag of bodyTags) {
       const id = idOf(bodyTag);
-      if (!isCompositionTag(tagName(bodyTag)) || !id || bodyIds.includes(id)) return false;
-      if (!iterations.every((iteration) => iteration.has(id))) return false;
+      if (!isCompositionTag(tagName(bodyTag)) || !id || bodyIds.includes(id)) return "unsupported";
+      if (!iterations.every((iteration) => iteration.has(id))) return "unsupported";
       bodyIds.push(id);
 
       for (const attribute of bodyTag.getAttributes()) {
@@ -1059,7 +1177,7 @@ class SourceWriter {
         const name = attribute.getNameNode().getText();
         if (name === ID_ATTR) continue;
         if (iterations.every((iteration) => name in iteration.get(id)!.props)) continue;
-        if (mentions(attribute, bound)) return false;
+        if (mentions(attribute, bound)) return "unsupported";
       }
 
       const element = elementOf(bodyTag);
@@ -1068,11 +1186,11 @@ class SourceWriter {
       for (const child of element.getJsxChildren()) {
         if (isBlankText(child)) continue;
         if (child.isKind(SyntaxKind.JsxText) || child.isKind(SyntaxKind.JsxExpression)) {
-          if (!text) return false;
+          if (!text) return "unsupported";
         } else if (child.isKind(SyntaxKind.JsxElement) || child.isKind(SyntaxKind.JsxSelfClosingElement)) {
-          if (text) return false;
+          if (text) return "unsupported";
         } else {
-          return false;
+          return "unsupported";
         }
       }
     }
@@ -1094,7 +1212,7 @@ class SourceWriter {
             const swaps = tagsIn(root)
               .map((bodyTag) => {
                 const id = idOf(bodyTag)!;
-                const initializer = attributeOf(bodyTag, ID_ATTR)!.getInitializer()!;
+                const initializer = idAttributeOf(bodyTag)!.getInitializer()!;
                 const fresh = nextId();
                 minted[index]!.set(id, fresh);
                 const pending = iteration.get(id)!.pending;
@@ -1123,11 +1241,18 @@ class SourceWriter {
           return copy;
         };
 
-        // The spreads are what the recorded props stand in for.
-        for (let spread = found().getAttributes().find((a) => a.isKind(SyntaxKind.JsxSpreadAttribute)); spread; ) {
-          spread.remove();
-          spread = found().getAttributes().find((a) => a.isKind(SyntaxKind.JsxSpreadAttribute));
-        }
+        // The spreads are what the recorded props stand in for. An id other
+        // than the one the copy is named by goes too: it names nothing (the
+        // compile reads only that one), and written as an expression it leans
+        // on the item, which no copy has any more.
+        const stray = () => {
+          const copy = found();
+          const named = idAttributeOf(copy);
+          return copy.getAttributes().find((attribute) =>
+            attribute.isKind(SyntaxKind.JsxSpreadAttribute) ||
+            (attribute !== named && attribute.getNameNode().getText() === ID_ATTR));
+        };
+        for (let attribute = stray(); attribute; attribute = stray()) attribute.remove();
         for (const [name, value] of Object.entries(record.props)) {
           setProp(found(), name, value);
         }
@@ -1140,7 +1265,7 @@ class SourceWriter {
       }
     }
 
-    return true;
+    return undefined;
   }
 }
 

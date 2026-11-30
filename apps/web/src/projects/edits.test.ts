@@ -208,3 +208,104 @@ describe('durable source saving', () => {
 		expect(mocks.write).toHaveBeenCalledWith('/project', [{ kind: 'set', source: 'index.tsx:clip', props: { x: 12 } }], expect.any(String));
 	});
 });
+
+describe('an unroll the write declines', () => {
+	// The canvas has spelled a three-item loop out (see `settle`) and edited its second item, by that item's pending name.
+	const unroll = {
+		kind: 'unroll' as const, source: 'index.tsx:clip', loop: 'index.tsx:4#0123456789abcdef',
+		iterations: [
+			{ 'index.tsx:clip': { props: { end: 3 } } },
+			{ 'index.tsx:clip': { props: { end: 6 }, pending: 'pending#11' } },
+			{ 'index.tsx:clip': { props: { end: 12 }, pending: 'pending#12' } },
+		],
+	};
+	const edited = { kind: 'prop' as const, source: 'pending#11', name: 'end', value: 6 };
+	const title = { kind: 'prop' as const, source: 'index.tsx:title', name: 'end', value: 5 };
+	const declined = (reason: 'stale' | 'unsupported'): WriteResult => ({ skipped: [], declined: { 'index.tsx:clip': reason } });
+
+	it('is sent with the loop as the canvas knew it, ahead of the edit addressed to the copy', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		mocks.write.mockResolvedValueOnce({ skipped: [], unrolled: ['index.tsx:clip'], ids: { 'pending#11': 'index.tsx:b2', 'pending#12': 'index.tsx:c3' } });
+		await writer.flush();
+		expect(mocks.write.mock.calls[0]![1]).toEqual([
+			{ kind: 'unroll', source: 'index.tsx:clip', loop: unroll.loop, iterations: unroll.iterations },
+			{ kind: 'set', source: 'pending#11', props: { end: 6 } },
+		]);
+		expect(mocks.restamp).toHaveBeenCalledWith({ 'pending#11': 'index.tsx:b2', 'pending#12': 'index.tsx:c3' });
+		expect(mocks.unsettle).not.toHaveBeenCalled();
+	});
+
+	it('gives the loop back to the canvas, says so once, puts the file back up, and leaves nothing to retry', async () => {
+		const reload = vi.fn();
+		const writer = api.createEditWriter('/project', world, reload);
+		writer.push(unroll);
+		writer.push(edited);
+		mocks.write.mockResolvedValueOnce(declined('unsupported'));
+		await writer.flush();
+
+		expect(mocks.unsettle).toHaveBeenCalledWith(unroll);
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(mocks.toast).toHaveBeenCalledWith("This can't be edited by hand", expect.anything());
+		expect(reload).toHaveBeenCalledTimes(1);
+		// The copies keep their pending names until the canvas has been given its loop back, never discarded as failed inserts.
+		expect(mocks.discard).not.toHaveBeenCalled();
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+		await api.flushProjectEdits('/project');
+		expect(mocks.write).toHaveBeenCalledTimes(1);
+	});
+
+	it('says that the file changed when it is stale', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		mocks.write.mockResolvedValueOnce(declined('stale'));
+		await writer.flush();
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(mocks.toast).toHaveBeenCalledWith('This edit was not saved', expect.anything());
+		expect(api.projectSaveState('/project').status).toBe('saved');
+	});
+
+	it('drops what piled up for the loop while its write was out, and writes the rest', async () => {
+		const first = deferred<WriteResult>();
+		mocks.write.mockReturnValueOnce(first.promise);
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		const flushing = writer.flush();
+		// More of the same gesture, to the first item (the body's own name) and to the second, and something under it:
+		// an element made first and moved into one made after it, under the second item.
+		writer.push(prop(9));
+		writer.push({ ...edited, value: 7 });
+		writer.push({ ...insert, source: 'pending#14', parent: 'index.tsx:title', tag: 'keyframe' });
+		writer.push({ ...insert, source: 'pending#13', parent: 'pending#11', tag: 'animation' });
+		writer.push({ kind: 'move', source: 'pending#14', parent: 'pending#13' });
+		writer.push(title);
+		first.resolve(declined('unsupported'));
+		await flushing;
+
+		expect(mocks.write).toHaveBeenCalledTimes(2);
+		expect(mocks.write.mock.calls[1]![1]).toEqual([{ kind: 'set', source: 'index.tsx:title', props: { end: 5 } }]);
+		expect(mocks.discard.mock.calls.map(([source]) => source).sort()).toEqual(['pending#13', 'pending#14']);
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+
+	it('is declined once after a restart, with no canvas to give it back to', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		vi.clearAllTimers();
+		vi.resetModules();
+		api = await import('./edits');
+		mocks.write.mockResolvedValueOnce(declined('stale'));
+		await api.recoverProjectEdits('/project');
+
+		expect(mocks.write.mock.calls[0]![1][0]).toEqual({ kind: 'unroll', source: 'index.tsx:clip', loop: unroll.loop, iterations: unroll.iterations });
+		expect(mocks.unsettle).not.toHaveBeenCalled();
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+});

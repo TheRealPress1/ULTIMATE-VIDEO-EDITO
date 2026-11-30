@@ -197,7 +197,12 @@ export function EditorPage() {
       setInspectEntries(world, mounted.inspect);
       // The rendered scene knows which element every entity came from, so
       // from here on an edit in the editor can find its way back.
-      writer = createEditWriter(dir, world);
+      // A write that leaves out what the canvas shows (a loop it would not
+      // spell out) is answered by mounting the file again, not in place.
+      writer = createEditWriter(dir, world, () => {
+        mountedCode = undefined;
+        load();
+      });
       const editor = getDocumentEditor(world);
       const stopWriting = editor.onWrite((edit) => writer?.push(edit));
       const stopRefusing = editor.onRefuse((reason) => {

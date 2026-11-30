@@ -148,7 +148,8 @@ export type LoopIteration = Record<string, { props: Record<string, PropValue>; t
  * the loop's body (the writer finds the loop from it) and `iterations` what
  * each rendering of that body came to. Reported before the edit that needed
  * it; the entities are already re-stamped when it is. `loop` is the stamp
- * they carried (see `Loop`), for `unsettle` to give back if the write declines.
+ * they carried (see `Loop`): the write holds the file against it, and
+ * `unsettle` gives it back if the write declines.
  */
 export interface UnrollEdit {
 	kind: 'unroll';
@@ -374,8 +375,18 @@ export class DocumentEditor {
 	public blocked(entity: Entity, ignoring?: Refusal): Refusal | null {
 		if (this.external) return null;
 		if (ignoring !== 'locked' && isLocked(entity)) return 'locked';
-		if (ignoring !== 'generated' && isGenerated(this.world, entity)) return 'generated';
+		if (ignoring !== 'generated' && (isGenerated(this.world, entity) || this.unspellable(entity))) return 'generated';
 		return null;
+	}
+
+	/**
+	 * Whether `entity` is an iteration of a loop the canvas cannot spell out
+	 * (see `settle`). It is every iteration's element, like a generated one,
+	 * and an edit to it could only reach the file as a write into the loop,
+	 * which the file refuses: the save would fail, and fail again at every try.
+	 */
+	private unspellable(entity: Entity): boolean {
+		return isLooped(entity) && this.gather(entity) === undefined;
 	}
 
 	/**
@@ -584,12 +595,43 @@ export class DocumentEditor {
 	 *
 	 * Left alone, with nothing reported, when the loop is not one the canvas
 	 * can spell out: an iteration that rendered something different from the
-	 * others, a loop within a loop, an element with no source. The writer
-	 * refuses to write into a loop, so such an edit is reported as skipped
-	 * rather than reaching every iteration.
+	 * others, a loop within a loop, an element with no source. An edit to such
+	 * a loop never gets this far: it is refused like an edit to a generated
+	 * element (see `blocked`).
 	 */
 	private settle(entity: Entity): void {
 		if (!isLooped(entity)) return;
+		const gathered = this.gather(entity);
+		if (!gathered) return;
+		const { source, loop, roots, stride, iterations } = gathered;
+
+		// Every iteration but the first is named for its own copy from here on.
+		for (let index = 1; index < iterations.length; index++) {
+			const iteration = iterations[index]!;
+			for (const root of roots.slice(index * stride, (index + 1) * stride)) {
+				for (const member of getEntityTree(this.world, root)) {
+					const record = authoredElement(member) ? iteration[member.get(Source)!.value] : undefined;
+					if (!record) continue;
+					record.pending = nextPendingSource();
+					member.set(Source, { value: record.pending });
+				}
+			}
+		}
+		for (const root of roots) {
+			for (const member of getEntityTree(this.world, root)) member.remove(Loop);
+		}
+
+		this.emit({ kind: 'unroll', source, loop, iterations });
+	}
+
+	/**
+	 * What `settle` reads off the canvas for the loop `entity` is an iteration
+	 * of, touching nothing: the source of the body's first element, the loop's
+	 * stamp, its top-level entities in order, how many of them one iteration
+	 * renders, and what each iteration rendered, element by element. Undefined
+	 * when the loop is not one the canvas can spell out.
+	 */
+	private gather(entity: Entity): { source: string; loop: string; roots: Entity[]; stride: number; iterations: LoopIteration[] } | undefined {
 		const loop = entity.get(Loop)!.value;
 		const stamped = (candidate: Entity | null): boolean => candidate !== null && candidate.get(Loop)?.value === loop;
 
@@ -597,23 +639,20 @@ export class DocumentEditor {
 		let top = entity;
 		while (stamped(getParentEntity(top))) top = getParentEntity(top)!;
 		const container = getParentEntity(top);
-		if (container === null || isLooped(container)) return;
+		if (container === null || isLooped(container)) return undefined;
 
 		const roots = getEntityChildren(this.world, container).filter(stamped);
-		const first = roots[0]?.get(Source)?.value;
-		if (!first) return;
+		const source = roots[0]?.get(Source)?.value;
+		if (!source) return undefined;
 
 		// The body's top-level sources repeat once per iteration.
-		const width = roots.findIndex((root, index) => index > 0 && root.get(Source)?.value === first);
+		const width = roots.findIndex((root, index) => index > 0 && root.get(Source)?.value === source);
 		const stride = width === -1 ? roots.length : width;
-		if (roots.length % stride !== 0) return;
+		if (roots.length % stride !== 0) return undefined;
 		const count = roots.length / stride;
-		if (!roots.every((root, index) => root.get(Source)?.value === roots[index % stride]!.get(Source)?.value)) return;
+		if (!roots.every((root, index) => root.get(Source)?.value === roots[index % stride]!.get(Source)?.value)) return undefined;
 
-		// What each iteration rendered, element by element, and the entities
-		// to re-stamp once it is all known to be spellable.
 		const iterations: LoopIteration[] = [];
-		const restamp: [Entity, string][] = [];
 		for (let index = 0; index < count; index++) {
 			const iteration: LoopIteration = {};
 			for (const root of roots.slice(index * stride, (index + 1) * stride)) {
@@ -622,24 +661,16 @@ export class DocumentEditor {
 					// sub-entities are derived from that, not written.
 					const authored = authoredElement(member);
 					if (!authored) continue;
-					const source = member.get(Source)?.value;
+					const memberSource = member.get(Source)?.value;
 					// A loop within the loop, or an element the file does not
 					// know, or one the body renders twice: not spellable.
-					if (!source || !stamped(member) || source in iteration) return;
-					const pending = index > 0 ? nextPendingSource() : undefined;
-					iteration[source] = { props: wireProps(authored.props), ...(authored.text === undefined ? {} : { text: authored.text }), ...(pending ? { pending } : {}) };
-					if (pending) restamp.push([member, pending]);
+					if (!memberSource || !stamped(member) || memberSource in iteration) return undefined;
+					iteration[memberSource] = { props: wireProps(authored.props), ...(authored.text === undefined ? {} : { text: authored.text }) };
 				}
 			}
 			iterations.push(iteration);
 		}
-
-		for (const [member, pending] of restamp) member.set(Source, { value: pending });
-		for (const root of roots) {
-			for (const member of getEntityTree(this.world, root)) member.remove(Loop);
-		}
-
-		this.emit({ kind: 'unroll', source: first, loop, iterations });
+		return { source, loop, roots, stride, iterations };
 	}
 
 	/**

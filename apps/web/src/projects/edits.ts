@@ -9,7 +9,7 @@ import { createSignal } from 'solid-js';
 
 import { writeProject } from './host';
 
-import type { EntityEdit, InsertEdit, MoveEdit, RemoveEdit, UnrollEdit, VariableEdit } from '@/engine/editor';
+import type { DocumentEditor, EntityEdit, InsertEdit, MoveEdit, RemoveEdit, UnrollEdit, VariableEdit } from '@/engine/editor';
 import type { SourceEdit, WriteResult } from './host';
 import type { World } from 'koota';
 
@@ -146,6 +146,7 @@ export async function recoverProjectEdits(dir: string): Promise<void> {
 class EditWriter {
 	private readonly dir: string;
 	private readonly world: World | undefined;
+	private readonly reload: (() => void) | undefined;
 
 	// Unrolls first: everything else addressed to what a loop rendered is
 	// addressed to the copies the unroll makes. Then inserts, in the order
@@ -180,9 +181,10 @@ class EditWriter {
 	private failure: Error | undefined;
 	private savedAt: number | undefined;
 
-	public constructor(dir: string, world: World | undefined, journal?: EditJournal) {
+	public constructor(dir: string, world: World | undefined, journal?: EditJournal, reload?: () => void) {
 		this.dir = dir;
 		this.world = world;
+		this.reload = reload;
 		if (journal) {
 			this.batch = journal.batch;
 			this.unrolls = new Map(journal.unrolls);
@@ -355,6 +357,45 @@ class EditWriter {
 		}
 	}
 
+	/**
+	 * Forgets everything owed to `gone` — elements the file has no element of
+	 * their own for — and whatever was to be made under them, which the canvas
+	 * takes back the way it takes back an insert the file would not have.
+	 * Placement in front of one of them means "last" now, as in `remove`.
+	 */
+	private forget(gone: Set<string>, editor: DocumentEditor | undefined): void {
+		for (let grew = true; grew; ) {
+			grew = false;
+			for (const insert of this.inserts.values()) {
+				if (gone.has(insert.parent) && !gone.has(insert.source)) {
+					gone.add(insert.source);
+					grew = true;
+				}
+			}
+		}
+
+		for (const source of gone) {
+			if (this.inserts.delete(source)) editor?.discardPending(source);
+			this.pending.delete(source);
+			this.texts.delete(source);
+			this.moves.delete(source);
+			this.removes.delete(source);
+		}
+		for (const [source, insert] of this.inserts) {
+			if (insert.before !== undefined && gone.has(insert.before)) {
+				const { before: _, ...rest } = insert;
+				this.inserts.set(source, rest);
+			}
+		}
+		for (const [source, move] of [...this.moves]) {
+			if (gone.has(move.parent)) this.moves.delete(source);
+			else if (move.before !== undefined && gone.has(move.before)) {
+				const { before: _, ...rest } = move;
+				this.moves.set(source, rest);
+			}
+		}
+	}
+
 	private schedule(): void {
 		clearTimeout(this.timer);
 		if (this.failure || this.running) return;
@@ -432,7 +473,7 @@ class EditWriter {
 		const heldRemoves = new Set([...this.removes].filter(waits));
 		const edits: SourceEdit[] = [
 			// First: the copies an unroll makes are what the rest is addressed to.
-			...[...this.unrolls.values()].map(({ kind, source, iterations }): SourceEdit => ({ kind, source, iterations })),
+			...[...this.unrolls.values()].map(({ kind, source, loop, iterations }): SourceEdit => ({ kind, source, loop, iterations })),
 			...ordered
 				.filter((insert) => !heldInserts.has(insert.source))
 				.map(({ kind, source, parent, tag, props, before, text }): SourceEdit => ({
@@ -532,16 +573,37 @@ class EditWriter {
 		editor?.restamp(ids);
 
 		// An unroll the write declined: the loop's entities go back to being the
-		// loop's, and to the source they had (which the writer refuses to write
-		// into, so nothing owed to them below reaches the loop body).
+		// loop's, and to the source they had. Nothing owed to them is worth
+		// writing: it was addressed to one iteration's element, which the file
+		// does not have — the write left it out for that reason (see
+		// `WriteResult.declined`), and the loop body would refuse it every time.
+		// The canvas still shows it, though, so the person hears once why it
+		// was not saved, and the page puts up what the file says again.
 		const restored = new Set<string>();
+		const gone = new Set<string>();
 		const unrolled = new Set(result.unrolled ?? []);
+		let declined = 0;
+		let stale = false;
 		for (const unroll of this.sent) {
 			if (unrolled.has(unroll.source)) continue;
 			editor?.unsettle(unroll);
+			declined++;
+			if (result.declined?.[unroll.source] === 'stale') stale = true;
 			for (const pending of pendingsOf(unroll)) restored.add(pending);
+			for (const iteration of unroll.iterations) {
+				for (const [source, { pending }] of Object.entries(iteration)) {
+					gone.add(source);
+					if (pending) gone.add(pending);
+				}
+			}
 		}
 		this.sent = [];
+		this.forget(gone, editor);
+		if (declined) {
+			if (stale) toast.error('This edit was not saved', { description: 'The list it belongs to changed in the file before the edit could be written, so the file was left as it is.' });
+			else toast.error("This can't be edited by hand", { description: "The project's code builds it from a list in a way the editor can't write out clip by clip, so the edit was not saved. Ask the agent to change it." });
+			if (editor) this.reload?.();
+		}
 
 		// What piled up under a pending name while its write was out now
 		// belongs to the real one, or to nothing if the file would not have it.
@@ -617,9 +679,13 @@ const pendingsOf = (unroll: UnrollEdit): string[] => {
  * and the entity it produced has to be re-stamped with it. Without that, the
  * next edit to the same element would still address it by a position the
  * write itself may have invalidated.
+ *
+ * `reload` is how the canvas is brought back to the file when a write left
+ * something the canvas shows out: a loop it would not unroll, and the edits
+ * that went with it (see `WriteResult.declined`).
  */
-export function createEditWriter(dir: string, world: World): EditWriter {
-	return new EditWriter(dir, world);
+export function createEditWriter(dir: string, world: World, reload?: () => void): EditWriter {
+	return new EditWriter(dir, world, undefined, reload);
 }
 
 export type { EditWriter };

@@ -100,10 +100,18 @@ export type SourceIteration = Record<string, { props: Record<string, PropValue>;
  * rendered. Nothing that comes after this in the same write can address a
  * looped element (see `inLoop`): the loop is a recipe for elements, and a
  * change to one of them means writing them down first.
+ *
+ * `loop` is the stamp the compile gave the loop's elements (see `LOOP_ATTR`),
+ * which carries a digest of what the loop said. With the number of
+ * iterations, it is the loop as the canvas knew it: a write finds a file
+ * someone else changed since (an agent added a shot, a restart replays an
+ * old journal), and spelling out what the canvas rendered then would write
+ * over that change, so the unroll is declined as stale instead.
  */
 export interface SourceUnroll {
   kind: "unroll";
   source: string;
+  loop: string;
   iterations: SourceIteration[];
 }
 
@@ -123,6 +131,14 @@ export interface SourceVariable {
 
 export type SourceEdit = SourceSet | SourceInsert | SourceMove | SourceRemove | SourceUnroll | SourceVariable;
 
+/**
+ * Why a write would not spell a loop out: the loop is no longer the one the
+ * canvas rendered (`stale`), or it is one the source cannot be asked to spell
+ * out (`unsupported`: a callback that computes its element, a component in
+ * the body, a loop within a loop).
+ */
+export type UnrollDecline = "stale" | "unsupported";
+
 export interface WriteResult {
   /** Sources that could not be written, as `id` or `id (prop)`. */
   skipped: string[];
@@ -138,5 +154,13 @@ export interface WriteResult {
    * loop back (see the edit writer).
    */
   unrolled?: string[];
+  /**
+   * The unrolls this write declined, by the same `source`, and why. A decline
+   * is not a failed write, not even a strict one: the loop stays as the file
+   * has it, what was addressed to the elements it rendered goes with it — they
+   * have no element of their own to land on — and everything else is written.
+   * Nothing of it is worth asking for again, so it is not `skipped`.
+   */
+  declined?: Record<string, UnrollDecline>;
   error?: string;
 }
