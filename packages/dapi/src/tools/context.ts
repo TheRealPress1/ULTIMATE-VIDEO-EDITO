@@ -20,16 +20,26 @@ export const ContextJob = z.object({
   error: z.string().optional(),
 });
 
+export const ContextFrameRate = z.object({
+  value: z
+    .union([z.number(), z.string()])
+    .describe('the rate as `diffusion.frameRate` in package.json spells it: a number (24, 30) or a fraction ("24000/1001", "30000/1001")'),
+  fps: z.number().describe('frames a second: what "45f" counts in the JSX and in tool calls, and what the editor\'s timecode counts at'),
+  dropFrame: z.boolean().describe("whether the editor's timecode is drop-frame (HH:MM:SS;FF), at 29.97 and 59.94"),
+  set: z.boolean().describe("false when package.json names no rate and the project plays at the default 30"),
+});
+
 /**
  * What the project's source cannot say: the JSX already holds the scenes,
  * the selection, and the work area, so the report is only the folders, the
- * playhead, the fonts actually registered, and the background jobs.
+ * playhead, the frame rate, the fonts actually registered, and the
+ * background jobs.
  */
 export const context = defineTool({
   name: "context",
   title: "App context",
   description:
-    "Report the current app context: the folder projects are saved to (always reported), where the user is (`view`: the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, the registered font families, and the background jobs the app holds (segment mask tracks and analyze jobs: running ones and those that ended in the last few minutes, with their state and progress). On the Canvas there is no playhead or world: editor tools need the editor, and `open` takes the user there, so ask first.",
+    "Report the current app context: the folder projects are saved to (always reported), where the user is (`view`: the project's planning Canvas, the editor, or neither), the folder of the project the app has open (null when none is), where its playhead sits in seconds, its frame rate (what \"45f\" counts in), the registered font families, and the background jobs the app holds (segment mask tracks and analyze jobs: running ones and those that ended in the last few minutes, with their state and progress). On the Canvas there is no playhead or world: editor tools need the editor, and `open` takes the user there, so ask first.",
   input: z.object({}),
   output: z.object({
     rootDir: z.string().nullable().describe("folder the last project was saved to; null until one has been saved"),
@@ -43,6 +53,9 @@ export const context = defineTool({
       .number()
       .nullable()
       .describe("playhead in seconds, the unit the source places clips in; null when no scene is active or no project is open"),
+    frameRate: ContextFrameRate.nullable()
+      .optional()
+      .describe("the open project's frame rate, the timeline's grid; null when no editor has the project open"),
     fontFamilies: z
       .array(z.string())
       .describe("families registered in the world drawing the project; the editor default is always among them"),

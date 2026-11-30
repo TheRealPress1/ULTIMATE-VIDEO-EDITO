@@ -8,7 +8,7 @@ vi.mock('@/projects/host', () => ({ readProjectConfig: mocks.read, writeProjectC
 vi.mock('@/projects/edits', () => ({ registerProjectSaveParticipant: mocks.register }));
 import { mount } from '@diffusionstudio/reconciler';
 import { Computed, FrameRate, Source, Workarea, createRuntimeWorld, getParentNode, serializeEntity, setFrameRate } from '@diffusionstudio/runtime';
-import { ProjectConfig } from './project-config';
+import { ProjectConfig, parseExportConfig } from './project-config';
 import { frameRateChanges, mountAtFrameRate, parseProjectFrameRate } from './project-frame-rate';
 import { bundle, el } from './project-fixture';
 import { authoredTime } from './timing';
@@ -209,3 +209,16 @@ describe("setting a project's frame rate", () => {
   });
 });
 
+describe("an export's frame rate", () => {
+  it('reads a fraction or a decimal written as a string, and a number as it is', () => {
+    const fps = (value: unknown) => parseExportConfig({ video: { fps: value } })?.video?.fps;
+    expect(fps('30000/1001')).toBe(30000 / 1001);
+    expect(fps('29.97')).toBe(30000 / 1001);
+    expect(fps('24')).toBe(24);
+    // A number exports at what it says, as it always has: 29.97 is not quite 30000/1001.
+    expect(fps(29.97)).toBe(29.97);
+    expect(fps(25)).toBe(25);
+    expect(fps('fast')).toBeUndefined();
+    expect(fps(undefined)).toBeUndefined();
+  });
+});

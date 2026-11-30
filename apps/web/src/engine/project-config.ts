@@ -27,7 +27,7 @@
 
 import { createSignal } from 'solid-js';
 import { Source } from '@diffusionstudio/runtime';
-import { frameRateSetting } from '@diffusionstudio/runtime/frame-rate';
+import { frameRateSetting, frameRateValue, parseFrameRate } from '@diffusionstudio/runtime/frame-rate';
 import { parseSource } from '@diffusionstudio/jsx';
 import { useTrait, useWorld } from '@diffusionstudio/koota-solid';
 
@@ -93,6 +93,19 @@ const string = (value: unknown): string | undefined => (typeof value === 'string
 const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const boolean = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
+/**
+ * An export's frame rate: a number as it is (one saved as 29.97 exports at
+ * 29.97, as it always has), and a rate written as a string, `"30000/1001"` or
+ * `"29.97"`, as the rate it names, the NTSC fraction for the decimal.
+ */
+const fps = (value: unknown): number | undefined => {
+	if (typeof value === 'string') {
+		const rate = parseFrameRate(value);
+		return rate && frameRateValue(rate);
+	}
+	return number(value);
+};
+
 /** An object without its `undefined` entries, so the file does not spell them. */
 function compact<T extends object>(value: T): T {
 	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -112,7 +125,7 @@ export function parseExportConfig(value: unknown): ExportConfig | undefined {
 			enabled: boolean(value.video.enabled),
 			codec: string(value.video.codec) as ExportVideoSettings['codec'],
 			bitrate: number(value.video.bitrate),
-			fps: number(value.video.fps),
+			fps: fps(value.video.fps),
 			resolution: number(value.video.resolution),
 		});
 	}
