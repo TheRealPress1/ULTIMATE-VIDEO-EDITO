@@ -36,7 +36,7 @@ import { isCanvasFile } from '@/project-canvas/canvas-session-data';
 import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
-import { frameRateChanges, mountAtFrameRate } from '@/engine/project-frame-rate';
+import { frameRateChanges, mountAtFrameRate, playheadTimes, restorePlayheads } from '@/engine/project-frame-rate';
 import { FrameRateAdoption, onMediaSettled, retimeKeepsHistory } from '@/engine/timebase';
 import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
@@ -226,9 +226,12 @@ export function EditorPage() {
 
       // What was done before a new rate (the drop that set it) can still be undone at it.
       const keepHistory = mounted !== undefined && retimeKeepsHistory(world, code, rate);
+      // A new rate puts the same cut up again, and its playheads stay on the instant they were on.
+      const playheads = retimed ? playheadTimes(world) : undefined;
       // The old render goes first: there is only one stage per world.
       unmount();
       mounted = mountAtFrameRate(code, world, rate);
+      if (playheads) restorePlayheads(world, playheads);
       mountedCode = code;
       // The `@inspect` variables this mount declared, for the inspector.
       setInspectEntries(world, mounted.inspect);

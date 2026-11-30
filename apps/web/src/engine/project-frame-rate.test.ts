@@ -7,9 +7,9 @@ const mocks = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), register: vi.fn
 vi.mock('@/projects/host', () => ({ readProjectConfig: mocks.read, writeProjectConfig: mocks.write }));
 vi.mock('@/projects/edits', () => ({ registerProjectSaveParticipant: mocks.register }));
 import { mount } from '@diffusionstudio/reconciler';
-import { Computed, FrameRate, Source, Workarea, createRuntimeWorld, getParentNode, serializeEntity, setFrameRate } from '@diffusionstudio/runtime';
+import { Computed, FrameRate, Source, Workarea, createRuntimeWorld, getParentNode, serializeEntity, setFrameRate, setPlayhead } from '@diffusionstudio/runtime';
 import { ProjectConfig, parseExportConfig } from './project-config';
-import { frameRateChanges, mountAtFrameRate, parseProjectFrameRate } from './project-frame-rate';
+import { frameRateChanges, mountAtFrameRate, parseProjectFrameRate, playheadTimes, restorePlayheads } from './project-frame-rate';
 import { bundle, el } from './project-fixture';
 import { authoredTime } from './timing';
 
@@ -160,6 +160,32 @@ describe("a project's frame rate", () => {
     mounts.push(mountAtFrameRate(code, world, ntsc));
     expect(find(world, 'box').get(Computed)?.end).toBe(Math.round((7.3 * 24000) / 1001));
     expect(frameRateChanges(world, ntsc)).toBe(false);
+  });
+
+  it('keeps each playhead on the instant it was on when the stage goes up again at a new rate', () => {
+    const world = newWorld();
+    const code = bundle(el('Stage', 'stage', {}, [
+      el('Scene', 'one', { width: 1920, height: 1080, active: true, playhead: 2.5 }, [el('Rect', 'r1', { width: 10, height: 10, end: 10 })]),
+      el('Scene', 'two', { width: 1920, height: 1080 }, [el('Rect', 'r2', { width: 10, height: 10, end: 10 })]),
+    ]));
+    const first = mountAtFrameRate(code, world, { num: 30, den: 1 });
+    // Moved since the file last heard (a step, playback): 1.5 s and 3.33 s.
+    setPlayhead(world, find(world, 'one'), 45);
+    setPlayhead(world, find(world, 'two'), 100);
+    const times = playheadTimes(world);
+    first.dispose();
+
+    const ntsc = { num: 24000, den: 1001 };
+    mounts.push(mountAtFrameRate(code, world, ntsc));
+    // Up again from the file alone, a playhead is where the file last put it, or at the start.
+    expect(find(world, 'one').get(Computed)?.localTime).toBe(Math.round((2.5 * 24000) / 1001));
+    expect(find(world, 'two').get(Computed)?.localTime).toBe(0);
+
+    restorePlayheads(world, times);
+    // 1.5 s is frame 35.96 at 23.976, and 3.33 s frame 79.92: each on its nearest.
+    const playhead = (id: string) => { const { localTime, localTimeInSeconds } = find(world, id).get(Computed)!; return { localTime, localTimeInSeconds }; };
+    expect(playhead('one')).toEqual({ localTime: 36, localTimeInSeconds: expect.closeTo((36 * 1001) / 24000, 9) });
+    expect(playhead('two')).toEqual({ localTime: 80, localTimeInSeconds: expect.closeTo((80 * 1001) / 24000, 9) });
   });
 
   it('reads a fraction or a number, and plays at 30 when the setting is not a rate', () => {

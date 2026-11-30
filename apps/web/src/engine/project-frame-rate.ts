@@ -10,7 +10,7 @@
 // no setting it is 30, the rate every project had before there was one, and
 // they open as they did.
 
-import { DEFAULT_FRAME_RATE, frameRateOf, parseFrameRate, sameFrameRate, setFrameRate } from '@diffusionstudio/runtime';
+import { Computed, DEFAULT_FRAME_RATE, Playback, Source, frameRateOf, parseFrameRate, sameFrameRate, setFrameRate, setPlayhead } from '@diffusionstudio/runtime';
 import { mount } from '@diffusionstudio/reconciler';
 
 import type { Mount } from '@diffusionstudio/reconciler';
@@ -43,4 +43,33 @@ export function frameRateChanges(world: World, rate: Rational): boolean {
 export function mountAtFrameRate(code: string, world: World, rate: Rational): Mount {
 	setFrameRate(world, rate);
 	return mount(code, world);
+}
+
+/**
+ * Where each playhead stands, in seconds, by the element that holds it (a
+ * scene, or a video played on the stage): the instant of the frame on screen
+ * at the rate the world is at. What `restorePlayheads` puts back once the
+ * project is up again at another rate.
+ */
+export function playheadTimes(world: World): Map<string, number> {
+	const { num, den } = frameRateOf(world);
+	const times = new Map<string, number>();
+	for (const entity of world.query(Playback, Source)) {
+		const source = entity.get(Source)?.value;
+		if (source) times.set(source, ((entity.get(Computed)?.localTime ?? 0) * den) / num);
+	}
+	return times;
+}
+
+/**
+ * Puts each playhead `times` names back on the same instant, on the nearest
+ * frame of the rate the world is at now. A new stage starts every playhead at
+ * 0, and a change of timebase is no reason to lose the place being looked at.
+ */
+export function restorePlayheads(world: World, times: ReadonlyMap<string, number>): void {
+	const { num, den } = frameRateOf(world);
+	for (const entity of world.query(Playback, Source)) {
+		const seconds = times.get(entity.get(Source)?.value ?? '');
+		if (seconds !== undefined) setPlayhead(world, entity, (seconds * num) / den);
+	}
 }
