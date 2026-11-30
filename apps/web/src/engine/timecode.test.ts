@@ -204,9 +204,22 @@ describe('the labels a project with no frame rate shows', () => {
 		expect(formatTimecode(0, 0)).toBe('0f');
 	});
 
-	it('count NTSC footage in its own timecode', () => {
+	it('count 29.97 and 59.94 footage in drop-frame, which keeps up with the clock', () => {
 		expect(formatTimestamp(60.06, 30000 / 1001)).toBe('00:01:00;02');
 		expect(formatTimecode(60.06, 29.97)).toBe('01m02f');
-		expect(formatTimestamp(3603.6, 24000 / 1001)).toBe('01:00:00:00');
+		expect(formatTimestamp(3600, 60000 / 1001)).toBe('01:00:00;00');
+	});
+
+	it('read as the seconds an agent passes back at 23.976, not the non-drop timecode 3.6 s an hour behind them', () => {
+		// The rate a clip's packets average to, as probe records it.
+		const clip = 23.976023976023978;
+		expect([600, 1800, 3600].map((seconds) => formatTimecode(seconds, clip))).toEqual(['10m', '30m', '01h']);
+		expect(formatTimestamp(3600, 24000 / 1001)).toBe('01:00:00:00');
+		const changed: string[] = [];
+		for (let seconds = 0; seconds < 4000; seconds += 0.37) {
+			if (formatTimestamp(seconds, clip) !== before.timestamp(seconds, clip)) changed.push(`timestamp ${seconds}`);
+			if (formatTimecode(seconds, clip) !== before.timecode(seconds, clip)) changed.push(`label ${seconds}`);
+		}
+		expect(changed).toEqual([]);
 	});
 });

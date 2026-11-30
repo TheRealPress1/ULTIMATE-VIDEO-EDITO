@@ -27,7 +27,7 @@ With `separate`, each position is rendered at 720p height and named after its ti
 
 ## Timecodes
 
-Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the export's first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone.
+Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the export's first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone. The seconds are the clock's at every rate, so a stamp is a time to pass back: in a 23.976 project too, where the editor's non-drop timecode runs 0.1% behind them (an hour in, it reads `00:59:56:10`).
 
 ## Layout
 

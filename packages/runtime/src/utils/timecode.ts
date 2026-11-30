@@ -7,7 +7,8 @@
 // frame differently. SMPTE: non-drop `HH:MM:SS:FF` counts whole frames at the
 // rate rounded (24 a second at 23.976), and drop-frame `HH:MM:SS;FF` at
 // 30000/1001 and 60000/1001 skips labels (2 or 4 at the start of every minute
-// but each tenth) so the clock keeps up with the wall.
+// but each tenth) so the clock keeps up with the wall. The agents' stamps at
+// 23.976 are the one exception: they count the wall's seconds (utils/time.ts).
 
 import { snapFrameRate } from './frame-rate';
 

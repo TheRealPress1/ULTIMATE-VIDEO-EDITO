@@ -10,10 +10,11 @@ import {
 import { getParentNode } from '../queries/hierarchy';
 import { getSourceDuration } from '../actions/assets';
 import { secondsToFramesAt } from './frame-rate';
-import { formatFrameTimecode, mediaTimecodeRate, timecodeOf } from './timecode';
+import { formatFrameTimecode, isDropFrame, mediaTimecodeRate, timecodeBase, timecodeOf } from './timecode';
 
 import type { Entity, World } from 'koota';
 import type { Asset } from '@diffusionstudio/assets';
+import type { Rational } from './frame-rate';
 
 export function snapToMs(seconds: number) {
 	return Math.round(seconds * CONONICAL_TIME_BASE) / CONONICAL_TIME_BASE;
@@ -40,9 +41,21 @@ export function defaultDurationFrames(world: World): number {
 	return secondsToFrames(DEFAULT_DURATION_SECONDS, world.get(FrameRate)?.value ?? 30);
 }
 
+/**
+ * The rate the stamps below count at. Agents read a stamp as seconds and
+ * frames and pass the seconds back to tools, but non-drop timecode at 23.976
+ * runs 0.1% behind the clock (59m56s10f an hour in), so at an NTSC rate
+ * without drop-frame the stamps count the clock's seconds, in 24ths at
+ * 23.976. Drop-frame keeps up with the clock by itself.
+ */
+function stampRate(frameRate: number): Rational {
+	const rate = mediaTimecodeRate(frameRate);
+	return rate.den === 1 || isDropFrame(rate) ? rate : { num: timecodeBase(rate), den: 1 };
+}
+
 /** `HH:MM:SS:FF` (`HH:MM:SS;FF` in drop-frame), fixed width so ruler ticks line up. */
 export function formatTimestamp(seconds: number, frameRate: number): string {
-	const rate = mediaTimecodeRate(frameRate);
+	const rate = stampRate(frameRate);
 	return formatFrameTimecode(secondsToFramesAt(seconds, rate), rate);
 }
 
@@ -52,7 +65,7 @@ export function formatTimestamp(seconds: number, frameRate: number): string {
  * ambiguous once the empty ones are gone.
  */
 export function formatTimecode(seconds: number, frameRate: number): string {
-	const rate = mediaTimecodeRate(frameRate);
+	const rate = stampRate(frameRate);
 	const { hours, minutes, seconds: wholeSeconds, frames } = timecodeOf(secondsToFramesAt(seconds, rate), rate);
 	const units = ['h', 'm', 's', 'f'];
 	const stamp = [hours, minutes, wholeSeconds, frames]

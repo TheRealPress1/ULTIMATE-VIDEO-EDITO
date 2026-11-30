@@ -40,7 +40,7 @@ With `separate`, frames keep their own resolution and alpha, and each file is na
 
 ## Timecodes
 
-Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone. (The rulers [`filmstrip`](./filmstrip.md) and [`waveform`](./waveform.md) draw stay on fixed-width `HH:MM:SS:FF`, so their ticks line up.)
+Cell labels, the `timecode` field, and the filenames all use the same stamp, which drops its zero segments: `08s10f` is 8 seconds and 10 frames, `01m05s` is 65 seconds, and the first frame is `0f`. Each segment carries its unit, so nothing is ambiguous once the empty ones are gone. The seconds are the clock's at every rate, so a stamp is a time to pass back: at 23.976 too, where the editor's non-drop timecode runs 0.1% behind them (an hour in, it reads `00:59:56:10`). (The rulers [`filmstrip`](./filmstrip.md) and [`waveform`](./waveform.md) draw stay on fixed-width `HH:MM:SS:FF`, so their ticks line up.)
 
 ## Layout
 
