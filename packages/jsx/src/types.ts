@@ -7,8 +7,10 @@ import type { Entity } from "koota";
 
 /**
  * Composition-relative time: seconds (number), frames ("30f"), or a
- * "MM:SS" / "HH:MM:SS" clock string. The canonical internal unit is frames
- * at 30 fps; all formats are converted on import. Values may be negative.
+ * "MM:SS" / "HH:MM:SS" clock string. Frames count at the project's frame
+ * rate (`diffusion.frameRate` in its package.json, 30 when it sets none),
+ * which is also the unit everything is converted to on import. Values may be
+ * negative.
  */
 export type Time = number | `${number}f` | `${string}:${string}`;
 
@@ -380,7 +382,8 @@ type FrameRateProps = {
    *
    * Not `playbackRate`, which retimes a source against the timeline whatever
    * its natural speed is; this is what that natural speed is. Unrelated to the
-   * composition's own frame rate, which the export sets.
+   * composition's own frame rate, which the project sets (`diffusion.frameRate`
+   * in its package.json) and an export may override.
    */
   frameRate?: number;
 };

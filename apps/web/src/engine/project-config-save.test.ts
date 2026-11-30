@@ -7,6 +7,7 @@ vi.mock('@diffusionstudio/runtime', () => ({ Source: 'source' }));
 vi.mock('@diffusionstudio/jsx', () => ({ parseSource: () => ({ locator: 'scene' }) }));
 vi.mock('@diffusionstudio/koota-solid', () => ({ useTrait: vi.fn(), useWorld: vi.fn() }));
 vi.mock('./traits', () => ({ ProjectConfig: 'project-config' }));
+vi.mock('./project-frame-rate', () => ({ parseProjectFrameRate: () => ({ num: 30, den: 1 }) }));
 import { ProjectConfig } from './project-config';
 
 const world = { get: () => null, set: vi.fn() } as unknown as World;

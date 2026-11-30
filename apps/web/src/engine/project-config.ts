@@ -21,6 +21,7 @@
 //
 // `initialized` says the stage has had something on it at least once: until
 // then the project is new, and the canvas offers to make its first scene.
+// `frameRate` is the whole project's (see project-frame-rate.ts).
 
 import { createSignal } from 'solid-js';
 import { Source } from '@diffusionstudio/runtime';
@@ -29,8 +30,10 @@ import { useTrait, useWorld } from '@diffusionstudio/koota-solid';
 
 import { readProjectConfig, writeProjectConfig } from '@/projects/host';
 import { DurableProjectValue } from '@/projects/save-values';
+import { parseProjectFrameRate } from './project-frame-rate';
 import { ProjectConfig as ProjectConfigTrait } from './traits';
 
+import type { Rational } from '@diffusionstudio/runtime';
 import type { VideoCodec, AudioCodec } from 'mediabunny';
 import type { Entity, World } from 'koota';
 import type { Accessor } from 'solid-js';
@@ -154,6 +157,9 @@ export class ProjectConfig {
 	private readonly exports = createSignal<Record<string, ExportConfig>>({});
 	private readonly loadedSignal = createSignal(false);
 	private readonly initializedSignal = createSignal(false);
+	private readonly frameRateSignal = createSignal<Rational>(parseProjectFrameRate(undefined), {
+		equals: (a, b) => a.num === b.num && a.den === b.den,
+	});
 	private readonly writer: DurableProjectValue<Record<string, unknown> | null>;
 	private revision = 0;
 	private loadGeneration = 0;
@@ -188,7 +194,13 @@ export class ProjectConfig {
 		this.raw = isRecord(value) ? value : {};
 		this.exports[1](parseExports(this.raw.export));
 		this.initializedSignal[1](this.raw.initialized === true);
+		this.frameRateSignal[1](parseProjectFrameRate(this.raw.frameRate));
 		this.loadedSignal[1](true);
+	}
+
+	/** The project's frame rate, 30 until it sets one. Reactive. */
+	public frameRate(): Rational {
+		return this.frameRateSignal[0]();
 	}
 
 	/** Whether the config has been read. Reactive. */

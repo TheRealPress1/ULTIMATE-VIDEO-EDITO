@@ -88,7 +88,7 @@ function collectLayers(world: World, scene: Entity, fps: number, duration: numbe
 			if (!neutral(p.start) || !neutral(p.sourceIn) || !neutral(p.playbackRate, 1) || p.syncTo !== undefined) throw new Error('Use one scene-aligned caption layer before transcript editing. Timed or speed-adjusted captions need manual reconciliation.');
 			for (const key of ['end', 'sourceOut']) {
 				if (p[key] === undefined || p[key] === false) continue;
-				const seconds = typeof p[key] === 'string' || typeof p[key] === 'number' ? parseTime(p[key] as number | string) : undefined;
+				const seconds = typeof p[key] === 'string' || typeof p[key] === 'number' ? parseTime(p[key] as number | string, fps) : undefined;
 				if (seconds === undefined || seconds < duration - 1 / fps) throw new Error('The existing caption is trimmed before the scene ends. Generate scene-wide captions first.');
 			}
 			return { caption: cloneReframeTree(tree) };

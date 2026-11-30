@@ -53,13 +53,27 @@ Audio is retimed with the picture. Everything the node holds — its children, i
 type Time = number | `${number}f` | `${string}:${string}`;
 ```
 
-The canonical internal unit is frames at **30 fps**; all formats are converted on import. All values may be negative.
+Every format is converted on import to frames at the project's [frame rate](#frame-rate). All values may be negative.
 
 | Format | Example | Meaning |
 | ------ | ------- | ------- |
 | `number` | `2.2` | Seconds (may be fractional). |
-| `"${number}f"` | `"-30f"` | Frames. |
+| `"${number}f"` | `"-30f"` | Frames at the project's frame rate: `"48f"` is 2 s at 24 fps and 1.6 s at 30. |
 | `"MM:SS"` | `"02:30"` | Minutes and seconds. |
 | `"HH:MM:SS"` | `"01:02:30"` | Hours, minutes, seconds. |
 
-CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats. Times in command **output** are plain seconds.
+Write times in seconds unless you mean a count of frames: seconds keep their length at any rate, while `"12f"` is 0.5 s at 24 fps and 0.2 s at 60.
+
+CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats; there `"45f"` counts at 30 fps. Times in command **output** are plain seconds.
+
+## Frame rate
+
+A project has one frame rate, set in its `package.json` as `diffusion.frameRate`:
+
+```json
+{ "diffusion": { "frameRate": "24000/1001" } }
+```
+
+Write it as a fraction (`"24000/1001"`, `"30000/1001"`, `"60000/1001"`) or a number (`24`, `25`, `30`, `50`, `60`); `23.976`, `29.97` and `59.94` are read as the NTSC fractions they stand for. With no `frameRate` the project runs at **30 fps**. A value that is not a frame rate is ignored, and the project runs at 30.
+
+The rate is the timeline's grid: every time lands on the nearest frame of it, and `"Nf"` counts its frames. The file keeps its times in seconds, so changing the rate moves each one to the nearest frame of the new rate. Timecode in the editor counts at this rate: `HH:MM:SS:FF`, or drop-frame `HH:MM:SS;FF` at 29.97 and 59.94. A scene's export settings can name another rate for the exported file.

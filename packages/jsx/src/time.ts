@@ -4,15 +4,19 @@
 
 import type { Time } from "./types";
 
-/** Frames per second of the canonical `Time` frame unit ("30f"). */
+/**
+ * The rate a frame count ("30f") counts at when nothing names another: a
+ * project that sets no `diffusion.frameRate`, and a tool call.
+ */
 export const TIME_FPS = 30;
 
 /**
  * Parses a `Time` value into seconds: plain numbers are seconds, "30f" is
- * frames at `TIME_FPS`, "MM:SS" / "HH:MM:SS" are clock strings. Values may be
- * negative. Returns undefined for anything unparsable.
+ * frames at `fps` (the project's rate where there is one), "MM:SS" /
+ * "HH:MM:SS" are clock strings. Values may be negative. Returns undefined for
+ * anything unparsable.
  */
-export function parseTime(value: Time | string | null | undefined): number | undefined {
+export function parseTime(value: Time | string | null | undefined, fps: number = TIME_FPS): number | undefined {
   if (typeof value === "number") {
     return Number.isFinite(value) ? value : undefined;
   }
@@ -24,7 +28,7 @@ export function parseTime(value: Time | string | null | undefined): number | und
 
   // Frames, e.g. "-30f".
   if (/^-?\d+(?:\.\d+)?f$/i.test(str)) {
-    return parseFloat(str) / TIME_FPS;
+    return parseFloat(str) / fps;
   }
 
   // MM:SS or HH:MM:SS.

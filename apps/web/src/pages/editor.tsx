@@ -27,7 +27,6 @@ import { RULER_HEIGHT } from "@/engine/timeline";
 import { createEffect, onCleanup, untrack } from 'solid-js';
 import { toast } from 'somoto';
 import { useWorld } from '@diffusionstudio/koota-solid';
-import { mount } from '@diffusionstudio/reconciler';
 import { getDocumentEditor } from '@/engine/editor';
 import { applyExternalEdit } from '@/engine/external-edit';
 import { getEditHistory } from '@/engine/history';
@@ -37,6 +36,7 @@ import { isCanvasFile } from '@/project-canvas/canvas-session-data';
 import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
+import { frameRateChanges, mountAtFrameRate } from '@/engine/project-frame-rate';
 import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
 import { isCacheFile } from '@diffusionstudio/assets';
@@ -172,14 +172,18 @@ export function EditorPage() {
       setInspectEntries(world, []);
     };
 
-    /** Puts `code` on the stage, unless it is what is there already. */
+    /** Puts `code` on the stage at the project's rate, unless it is what is there already. */
     const applyBundle = (code: string): void => {
-      if (code === mountedCode) return;
+      const rate = config.frameRate();
+      const retimed = frameRateChanges(world, rate);
+      if (code === mountedCode && !retimed) return;
 
       // An edit to the file is usually a small one: bring the stage up to date
       // where it stands, so playback, the selection and the undo history carry
-      // on. Only what that cannot do takes the stage down and puts it up again.
-      if (mounted && mountedCode !== undefined) {
+      // on. Only what that cannot do takes the stage down and puts it up again,
+      // and a new frame rate is such a change: the mount holds every time in
+      // frames of the old rate.
+      if (mounted && mountedCode !== undefined && !retimed) {
         const outcome = applyExternalEdit(world, mounted, code);
         if (outcome.applied) {
           mountedCode = code;
@@ -191,7 +195,7 @@ export function EditorPage() {
 
       // The old render goes first: there is only one stage per world.
       unmount();
-      mounted = mount(code, world);
+      mounted = mountAtFrameRate(code, world, rate);
       mountedCode = code;
       // The `@inspect` variables this mount declared, for the inspector.
       setInspectEntries(world, mounted.inspect);

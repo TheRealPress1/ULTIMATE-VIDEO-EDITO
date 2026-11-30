@@ -94,7 +94,7 @@ function unchangedTransform(tree: AuthoredTree, label: string, replaceCrop = fal
 	}
 }
 
-export function collectReframeVideos(scene: AuthoredTree, resolve: (path: string) => VideoAsset | undefined, options: { replaceCrop?: boolean } = {}): ReframeVideo[] {
+export function collectReframeVideos(scene: AuthoredTree, resolve: (path: string) => VideoAsset | undefined, options: { replaceCrop?: boolean; fps?: number } = {}): ReframeVideo[] {
 	if (scene.tag !== 'scene') throw new Error('Select a scene to create format versions.');
 	const sw = number(scene.props.width, 1920, 'Scene width');
 	const sh = number(scene.props.height, 1080, 'Scene height');
@@ -129,7 +129,7 @@ export function collectReframeVideos(scene: AuthoredTree, resolve: (path: string
 			if (paint) unchangedTransform(paint, `${label}'s video paint`);
 			const time = (prop: string, fallback: number) => {
 				if (node.props[prop] === undefined) return fallback;
-				const value = typeof node.props[prop] === 'number' || typeof node.props[prop] === 'string' ? parseTime(node.props[prop] as string | number) : undefined;
+				const value = typeof node.props[prop] === 'number' || typeof node.props[prop] === 'string' ? parseTime(node.props[prop] as string | number, options.fps) : undefined;
 				if (value === undefined || !Number.isFinite(value)) throw new Error(`${label} has an invalid ${prop}.`);
 				return value;
 			};

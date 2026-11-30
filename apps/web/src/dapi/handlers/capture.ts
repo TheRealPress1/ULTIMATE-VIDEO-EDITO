@@ -3,7 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { createImageEncoder, decodePng } from "@diffusionstudio/encoder";
-import { TIME_FPS } from "@diffusionstudio/jsx";
+import { FrameRate } from "@diffusionstudio/runtime";
 import { DapiError } from "@diffusionstudio/dapi";
 import { createCapture } from "@/engine/capture";
 import { requireScene } from "../lib/scene";
@@ -18,14 +18,16 @@ export const capture: ToolHandler<"capture"> = async ({ id, times, separate, per
   const { world, project } = ctx.requireSession();
   const scene = requireScene(world, id, "capture");
 
-  // Positions arrive in seconds and the encoder samples frame numbers;
-  // none given means the export's first frame (the workarea's start).
-  const shots = times && times.length > 0 ? times.map((t) => Math.round(t * TIME_FPS)) : [0];
-
   // The project re-rendered into a world of its own, reduced to this scene:
   // the same arrangement an export runs against, and the encoder's to draw.
   const target = await createCapture(world, scene, { dir: project.dir() });
   try {
+    // Positions arrive in seconds and the encoder samples frame numbers, of
+    // the capture world's rate (the project's); none given means the export's
+    // first frame (the workarea's start).
+    const fps = target.world.get(FrameRate)?.value ?? 30;
+    const shots = times && times.length > 0 ? times.map((t) => Math.round(t * fps)) : [0];
+
     const encoder = await createImageEncoder(target.world, { frames: shots, resolution: 720 });
 
     // Sheets render at their cell size instead of the flat 720p: with a few

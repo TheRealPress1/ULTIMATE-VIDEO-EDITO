@@ -293,6 +293,7 @@ export function ExportPanel(props: ExportPanelProps) {
         {(current) => (
           <ExportInspector
             settings={current()}
+            projectFrameRate={frameRate()?.value ?? 30}
             resolutionOptions={resolutionOptions()}
             selectedResolution={selectedResolution()}
             anchorRef={inspectorAnchorRef}
@@ -308,6 +309,8 @@ export function ExportPanel(props: ExportPanelProps) {
 
 type ExportInspectorProps = {
   settings: ProjectExportConfig;
+  /** What a scene that names no rate exports at: the project's. */
+  projectFrameRate: number;
   resolutionOptions: ResolutionOption[];
   selectedResolution: ResolutionOption | null;
   anchorRef: HTMLDivElement | undefined;
@@ -466,7 +469,7 @@ function ExportInspector(props: ExportInspectorProps) {
             </ControlRow>
             <ControlRow label="Frame rate">
               <Select
-                value={config().video?.fps ?? 30}
+                value={config().video?.fps ?? props.projectFrameRate}
                 options={[...FRAME_RATE_OPTIONS]}
                 onChange={(value) => value && write({ video: { fps: value } })}
                 itemComponent={(itemProps) => (
@@ -474,7 +477,7 @@ function ExportInspector(props: ExportInspectorProps) {
                 )}
               >
                 <SelectTrigger>
-                  <SelectValue>{formatFrameRate(config().video?.fps ?? 30)} FPS</SelectValue>
+                  <SelectValue>{formatFrameRate(config().video?.fps ?? props.projectFrameRate)} FPS</SelectValue>
                 </SelectTrigger>
                 <SelectPortal>
                   <SelectContent />
