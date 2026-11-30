@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import { readFileSync, statSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { MCP_HOST, MCP_PATH, MCP_PORT, isDapiError, tools } from "@diffusionstudio/dapi";
+import { MCP_HOST, MCP_PATH, MCP_PORT, countToolFramesAt, isDapiError, tools } from "@diffusionstudio/dapi";
 import { mainHandlers } from "./handlers";
 import { DapiHttpServer } from "./http";
 import { instructions } from "./docs";
@@ -11,6 +12,7 @@ import { guardToolOutputs } from "./output-policy";
 import { RendererCalls } from "./renderer-calls";
 import { serveCatalog } from "./tools-session";
 import { canvasToolDeps } from "./handlers/canvas";
+import { projectFrameRateReader } from "./project-frame-rate";
 
 import type { TrackProps } from "@diffusionstudio/api-contract";
 import type { LogEntry } from "@diffusionstudio/dapi";
@@ -82,6 +84,16 @@ export class DapiServer {
         throw new Error(`Main-process tool "${tool.name}" has no handler`);
       }
     }
+    // The SDK parses a call's times before a handler sees them, so "45f" is
+    // counted here, at the rate of the project the editor has open.
+    const frameRate = projectFrameRateReader({
+      stat: (path) => statSync(path, { throwIfNoEntry: false }) ?? null,
+      read: (path) => readFileSync(path, "utf8"),
+    });
+    countToolFramesAt(() => {
+      const dir = deps.window.lastProject();
+      return dir ? frameRate(dir) : undefined;
+    });
     this.http = new DapiHttpServer({
       host: MCP_HOST,
       port: deps.port ?? MCP_PORT,

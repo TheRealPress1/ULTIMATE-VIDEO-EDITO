@@ -6,7 +6,8 @@ import type { Time } from "./types";
 
 /**
  * The rate a frame count ("30f") counts at when nothing names another: a
- * project that sets no `diffusion.frameRate`, and a tool call.
+ * project that sets no `diffusion.frameRate`, and a tool call with no project
+ * open.
  */
 export const TIME_FPS = 30;
 

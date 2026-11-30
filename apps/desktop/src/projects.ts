@@ -689,8 +689,9 @@ export default function Project() {
   looking at the corner of nothing.
 - Position and size are explicit, in pixels. There is no layout pass and no CSS.
 - \`start\` / \`end\` place a clip on that timeline, \`sourceIn\` / \`sourceOut\` choose
-  the part of the media that plays. Times are seconds (\`1.5\`), frames (\`45f\`) or
-  \`"MM:SS"\`.
+  the part of the media that plays. Times are seconds (\`1.5\`), frames at the
+  project's frame rate (\`45f\`; 30 fps unless \`package.json\` sets
+  \`diffusion.frameRate\`, as the editor's Timebase does) or \`"MM:SS"\`.
 - Style and motion are children: \`<animation>\` for a preset in or out,
   \`<keyframeTrack>\` with \`<keyframe>\` children for one property, \`<solidPaint>\`
   and the gradient paints, \`<stroke>\`, \`<shadow>\`, \`<effect>\`.

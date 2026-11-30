@@ -13,7 +13,7 @@ Decode frames of a video file and write them as PNGs (local render, no credits).
 | Field | Type | CLI | Description |
 | --- | --- | --- | --- |
 | `path` | `string`, required | `<path>` | absolute file path or URL (works with or without an open project), or a library path like `b-roll/clip.mp4` (needs an open project) |
-| `times` | `Time[]` | `-t, --times <time...>` | timestamps to grab — seconds ("1.5"), frames ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame before it (default: [0]) |
+| `times` | `Time[]` | `-t, --times <time...>` | timestamps to grab — seconds ("1.5"), frames at the project's rate ("45f"), or "MM:SS"; negatives count back from the end, so -1 is one second before the end and -1f one frame of that rate before it (default: [0]) |
 | `count` | `integer` | `-c, --count <n>` | instead of times, grab this many frames evenly spaced across the clip (or across the start/end window) |
 | `auto` | `boolean` | `-a, --auto` | scan the clip at 2fps and keep a frame each time the footage settles into a new visual state (transitions are waited out, so picks stay sharp); returns at most count frames (default cap: 30), static footage like screen recordings returns far fewer; requires WebGPU |
 | `start` | `Time` | `-s, --start <time>` | with count or auto, start of the window to sample (default: 0) |

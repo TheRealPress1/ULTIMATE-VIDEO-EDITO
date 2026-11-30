@@ -13,8 +13,8 @@ Render a grid of thumbnails sampled across the timeline to a PNG (local render, 
 | Field | Type | CLI | Description |
 | --- | --- | --- | --- |
 | `path` | `string`, required | `<path>` | absolute file path or URL (works with or without an open project), or a library path like `b-roll/clip.mp4` (needs an open project) |
-| `start` | `Time` | `-s, --start <time>` | start of the window — seconds ("1.5"), frames ("45f"), or "MM:SS" (default: 0) |
-| `end` | `Time` | `-e, --end <time>` | end of the window — seconds ("1.5"), frames ("45f"), or "MM:SS" (default: asset duration) |
+| `start` | `Time` | `-s, --start <time>` | start of the window — seconds ("1.5"), frames at the project's rate ("45f"), or "MM:SS" (default: 0) |
+| `end` | `Time` | `-e, --end <time>` | end of the window — seconds ("1.5"), frames at the project's rate ("45f"), or "MM:SS" (default: asset duration) |
 | `output` | `string` | `-o, --output <path>` | absolute path to write the PNG to (default: a fresh file under the system temp dir) |
 | `scale` | `number` | `-x, --scale <factor>` | scale factor for the thumbnails; smaller fits more rows and columns, larger fits fewer (default: 1) |
 

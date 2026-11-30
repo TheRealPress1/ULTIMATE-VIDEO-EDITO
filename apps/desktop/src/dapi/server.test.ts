@@ -104,6 +104,22 @@ describe("DapiServer dispatch", () => {
     expect(rendererCall).toHaveBeenCalledTimes(1);
   });
 
+  it("counts a frame count at the rate of the project the editor has open, and at 30 with none", async () => {
+    rendererCall.mockResolvedValue([]);
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "film", diffusion: { frameRate: "24000/1001" } }));
+    try {
+      await client.callTool({ name: "capture", arguments: { id: "intro", times: ["24000f", 2] } });
+      expect(rendererCall).toHaveBeenLastCalledWith("capture", { id: "intro", times: [expect.closeTo(1001, 9), 2] }, expect.anything());
+    } finally {
+      rmSync(join(project, "package.json"));
+    }
+    await client.callTool({ name: "capture", arguments: { id: "intro", times: ["45f"] } });
+    expect(rendererCall).toHaveBeenLastCalledWith("capture", { id: "intro", times: [1.5] }, expect.anything());
+    lastProject = null;
+    await client.callTool({ name: "capture", arguments: { id: "intro", times: ["45f"] } });
+    expect(rendererCall).toHaveBeenLastCalledWith("capture", { id: "intro", times: [1.5] }, expect.anything());
+  });
+
   it("runs an allowed renderer tool and presents its files", async () => {
     rendererCall.mockResolvedValueOnce([{ timecode: "0f", png: new Uint8Array([137, 80, 78, 71]) }]);
     const frames = join(project, "frames");

@@ -16,7 +16,7 @@ A tool is named as MCP lists it, and the CLI spelling follows from the name:
 - The tool name is the command: `grab` is `cutroom grab`.
 - A tool's first field is the positional argument: `capture`'s `id` is `cutroom capture <id>`.
 - Every other field is an option in kebab-case: `perSheet` is `--per-sheet`, `separate` is `--separate`. Short forms are listed on each page.
-- Times are written the same way everywhere: seconds (`1.5`), frames (`45f`, thirtieths of a second in a tool call whatever the project's rate), or a clock string (`1:30`, `00:01:30`). Times in **results** are plain seconds.
+- Times are written the same way everywhere: seconds (`1.5`), frames at the open project's rate (`45f`, thirtieths of a second when it sets none or no project is open; [`context`](./context.md) reports the rate), or a clock string (`1:30`, `00:01:30`). Times in **results** are plain seconds.
 
 ## Results
 
@@ -112,7 +112,7 @@ Never fetch media with `curl`, `yt-dlp` or a script: nothing records where it ca
 
 ```ts
 Asset = { id: string; path: string; type: string }  // asset ids are content hashes; `path` is the library path
-Time  = number | `${number}f` | "MM:SS"              // seconds, frames at 30 fps ("45f"), or a clock string; see jsx/timing.md
+Time  = number | `${number}f` | "MM:SS"              // seconds, frames at the project's rate ("45f"; 30 fps when it sets none), or a clock string; see jsx/timing.md
 NodeId = string                                     // an element's `id` in the project's JSX; `file:id` (`intro.tsx:hero`, the file name with its extension) when two files collide
 ```
 

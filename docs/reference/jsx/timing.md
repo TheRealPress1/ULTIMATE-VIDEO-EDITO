@@ -64,7 +64,7 @@ Every format is converted on import to frames at the project's [frame rate](#fra
 
 Write times in seconds unless you mean a count of frames: seconds keep their length at any rate, while `"12f"` is 0.5 s at 24 fps and 0.2 s at 60.
 
-CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats; there `"45f"` counts at 30 fps. Times in command **output** are plain seconds.
+Tool calls and CLI flags documented as taking a `Time` value (e.g. `--times` on [`capture`](../tools/capture.md) and [`grab`](../tools/grab.md)) accept the same formats, and `"45f"` there counts at the frame rate of the project the app has open, as in its JSX (at 30 with none open). Times in command **output** are plain seconds.
 
 ## Frame rate
 

@@ -3,8 +3,10 @@
 Define how the style behaves over time. Use `design.md` for visual rules, `voice.md` for words,
 and `library.md` for reusable source.
 
-Work at 30 fps unless the source footage or the delivery target sets another rate. Frame counts
-below assume 30 fps; keep the millisecond values when the rate differs.
+Work at the project's frame rate: the footage's (the first video put on a new project sets it)
+or the delivery target's. `context` reports it. The frame counts below are at 30 fps, where a
+frame is 33 ms; at another rate keep the milliseconds, which is what writing the times in
+seconds does (`0.4` rather than `"12f"`).
 
 ## Scene and media structure
 
@@ -20,8 +22,8 @@ and footage still have one clear focal point.
 
 ## Timing
 
-Enter over 400 ms (`"12f"`). Exit over 200 ms (`"6f"`). Stagger support by 100 ms (`"3f"`).
-Keep a single entrance or exit under 600 ms (`"18f"`).
+Enter over 400 ms (`0.4`, 12 frames at 30). Exit over 200 ms (`0.2`).
+Stagger support by 100 ms (`0.1`). Keep a single entrance or exit under 600 ms (`0.6`).
 
 ## Easing
 
@@ -37,7 +39,7 @@ Use the nearest anchor and change it only when the motion needs a different qual
 
 ## Movement
 
-Lead with one element and delay its support by `"3f"`. Stagger repeated items from a meaningful
+Lead with one element and delay its support by 100 ms (`0.1`). Stagger repeated items from a meaningful
 origin: first, center, or focal point. Let opacity finish before movement so text becomes
 readable before it settles.
 

@@ -12,7 +12,7 @@ Render single frames of a scene to PNGs — each frame is the frame an export of
 | Field | Type | CLI | Description |
 | --- | --- | --- | --- |
 | `id` | `string`, required | `<id>` | scene id from the project's JSX, or `file:id` when two files use the same id |
-| `times` | `Time[]` | `-t, --times <time...>` | positions to capture, relative to the export's first frame, the workarea's start (0 = the export's frame 0) — seconds ("1.5"), frames ("45f"), or "MM:SS" (default: [0]) |
+| `times` | `Time[]` | `-t, --times <time...>` | positions to capture, relative to the export's first frame, the workarea's start (0 = the export's frame 0) — seconds ("1.5"), frames at the project's rate ("45f"), or "MM:SS" (default: [0]) |
 | `separate` | `boolean` | `-S, --separate` | write one image per position instead of merging them into contact sheets of up to 12 cells, each labelled with its timecode |
 | `perSheet` | `integer` | `--per-sheet <n>` | positions per contact sheet, 1-12; fewer means a larger cell each (default: as many as fit) |
 | `output` | `string` | `-o, --output <dir>` | absolute directory to write the PNGs into (default: a fresh directory under the system temp dir) |

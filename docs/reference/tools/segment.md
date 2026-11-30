@@ -15,7 +15,7 @@ Both routes run the same [local model](../models.md#local) job with the same che
 | Field | Type | Description |
 | --- | --- | --- |
 | `path` | `string`, required | the video: an absolute path, or a library path like `footage/skater.mp4` (needs an open project) |
-| `time` | `Time`, required | the frame the prompts are placed on, in source time: seconds (`"1.5"`), frames (`"45f"`), or `"MM:SS"` |
+| `time` | `Time`, required | the frame the prompts are placed on, in source time: seconds (`"1.5"`), frames at the project's rate (`"45f"`), or `"MM:SS"` |
 | `points` | `{ x, y }[]` | points on the object, each in 0..1 of the frame |
 | `exclude` | `{ x, y }[]` | points on what is not the object, to take it out of the mask |
 | `box` | `[x0, y0, x1, y1]` | a box around the object, in 0..1 of the frame |
