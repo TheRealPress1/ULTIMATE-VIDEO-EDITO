@@ -13,7 +13,8 @@ import type { Entity, World } from 'koota';
  * under one source, so a write to one instance is a write to every instance,
  * and nothing in the file says which one was meant. A `<For>` loop is not
  * counted: its entities carry `Loop`, and the editor unrolls it before an edit
- * reaches one (see `DocumentEditor.settle`).
+ * reaches one (see `DocumentEditor.settle`). A `.map`'s are, until the person
+ * has the list spelled out (see `./spell-out`).
  *
  * Only elements the project authored are counted: the runtime's own
  * sub-entities (a video's paint, say) carry their element's source without

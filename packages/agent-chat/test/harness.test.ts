@@ -71,6 +71,9 @@ describe("chatInstructions", () => {
       expect(text).toContain("picture included (`kind: \"video\"`: footage of an event or another creator's video comes this way");
       expect(text).toContain("which refuses those platforms' pages");
       expect(text).not.toContain("from the web use `web_media_search`");
+      // Clips built from a list refuse hand edits, so the user could not trim what the agent laid out.
+      expect(text).toContain("Write each clip, title and sound as its own element with a literal id, not from `.map`, `<For>` or a component used twice");
+      expect(text).toContain("(`check` reports it as `generated`)");
     }
     expect(chatInstructions("/projects/demo", "Prefer captions.", "codex").endsWith("\n\nPrefer captions.")).toBe(true);
   });

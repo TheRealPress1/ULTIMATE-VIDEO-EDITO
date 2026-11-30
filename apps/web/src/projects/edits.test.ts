@@ -208,3 +208,215 @@ describe('durable source saving', () => {
 		expect(mocks.write).toHaveBeenCalledWith('/project', [{ kind: 'set', source: 'index.tsx:clip', props: { x: 12 } }], expect.any(String));
 	});
 });
+
+describe('an unroll the write declines', () => {
+	// The canvas has spelled a three-item loop out (see `settle`) and edited its second item, by that item's pending name.
+	const unroll = {
+		kind: 'unroll' as const, source: 'index.tsx:clip', loop: 'index.tsx:4#0123456789abcdef',
+		iterations: [
+			{ 'index.tsx:clip': { props: { end: 3 } } },
+			{ 'index.tsx:clip': { props: { end: 6 }, pending: 'pending#11' } },
+			{ 'index.tsx:clip': { props: { end: 12 }, pending: 'pending#12' } },
+		],
+	};
+	const edited = { kind: 'prop' as const, source: 'pending#11', name: 'end', value: 6 };
+	const title = { kind: 'prop' as const, source: 'index.tsx:title', name: 'end', value: 5 };
+	const declined = (reason: 'stale' | 'unsupported'): WriteResult => ({ skipped: [], declined: { 'index.tsx:clip': reason } });
+
+	it('is sent with the loop as the canvas knew it, ahead of the edit addressed to the copy', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		mocks.write.mockResolvedValueOnce({ skipped: [], unrolled: ['index.tsx:clip'], ids: { 'pending#11': 'index.tsx:b2', 'pending#12': 'index.tsx:c3' } });
+		await writer.flush();
+		expect(mocks.write.mock.calls[0]![1]).toEqual([
+			{ kind: 'unroll', source: 'index.tsx:clip', loop: unroll.loop, iterations: unroll.iterations },
+			{ kind: 'set', source: 'pending#11', props: { end: 6 } },
+		]);
+		expect(mocks.restamp).toHaveBeenCalledWith({ 'pending#11': 'index.tsx:b2', 'pending#12': 'index.tsx:c3' });
+		expect(mocks.unsettle).not.toHaveBeenCalled();
+	});
+
+	it('gives the loop back to the canvas, says so once, puts the file back up, and leaves nothing to retry', async () => {
+		const reload = vi.fn();
+		const writer = api.createEditWriter('/project', world, reload);
+		writer.push(unroll);
+		writer.push(edited);
+		mocks.write.mockResolvedValueOnce(declined('unsupported'));
+		await writer.flush();
+
+		expect(mocks.unsettle).toHaveBeenCalledWith(unroll);
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(mocks.toast).toHaveBeenCalledWith("This can't be edited by hand", expect.anything());
+		expect(reload).toHaveBeenCalledTimes(1);
+		// The copies keep their pending names until the canvas has been given its loop back, never discarded as failed inserts.
+		expect(mocks.discard).not.toHaveBeenCalled();
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+		await api.flushProjectEdits('/project');
+		expect(mocks.write).toHaveBeenCalledTimes(1);
+	});
+
+	it('says that the file changed when it is stale', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		mocks.write.mockResolvedValueOnce(declined('stale'));
+		await writer.flush();
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(mocks.toast).toHaveBeenCalledWith('This edit was not saved', expect.anything());
+		expect(api.projectSaveState('/project').status).toBe('saved');
+	});
+
+	it('drops what piled up for the loop while its write was out, and writes the rest', async () => {
+		const first = deferred<WriteResult>();
+		mocks.write.mockReturnValueOnce(first.promise);
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		const flushing = writer.flush();
+		// More of the same gesture, to the first item (the body's own name) and to the second, and something under it:
+		// an element made first and moved into one made after it, under the second item.
+		writer.push(prop(9));
+		writer.push({ ...edited, value: 7 });
+		writer.push({ ...insert, source: 'pending#14', parent: 'index.tsx:title', tag: 'keyframe' });
+		writer.push({ ...insert, source: 'pending#13', parent: 'pending#11', tag: 'animation' });
+		writer.push({ kind: 'move', source: 'pending#14', parent: 'pending#13' });
+		writer.push(title);
+		first.resolve(declined('unsupported'));
+		await flushing;
+
+		expect(mocks.write).toHaveBeenCalledTimes(2);
+		expect(mocks.write.mock.calls[1]![1]).toEqual([{ kind: 'set', source: 'index.tsx:title', props: { end: 5 } }]);
+		expect(mocks.discard.mock.calls.map(([source]) => source).sort()).toEqual(['pending#13', 'pending#14']);
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+
+	it('is declined once after a restart, with no canvas to give it back to', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(unroll);
+		writer.push(edited);
+		vi.clearAllTimers();
+		vi.resetModules();
+		api = await import('./edits');
+		mocks.write.mockResolvedValueOnce(declined('stale'));
+		await api.recoverProjectEdits('/project');
+
+		expect(mocks.write.mock.calls[0]![1][0]).toEqual({ kind: 'unroll', source: 'index.tsx:clip', loop: unroll.loop, iterations: unroll.iterations });
+		expect(mocks.unsettle).not.toHaveBeenCalled();
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+});
+
+describe('a list an undo puts back', () => {
+	// A `.map` the person had spelled out: three copies, the first keeping the list's name.
+	const LOOP = 'index.tsx:4#0123456789abcdef';
+	const reroll = (second = 'index.tsx:clip-2', third = 'index.tsx:clip-3') => ({
+		kind: 'reroll' as const, source: 'index.tsx:clip', loop: LOOP,
+		items: [[{ list: 'index.tsx:clip', own: 'index.tsx:clip' }], [{ list: 'index.tsx:clip', own: second }], [{ list: 'index.tsx:clip', own: third }]],
+	});
+	// Its redo: spelled out again, the copies known by pending names until the write names them.
+	const respelled = {
+		kind: 'unroll' as const, source: 'index.tsx:clip', loop: LOOP, mapped: true,
+		iterations: [
+			{ 'index.tsx:clip': { props: { end: 3 } } },
+			{ 'index.tsx:clip': { props: { end: 7 }, pending: 'pending#21' } },
+			{ 'index.tsx:clip': { props: { end: 12 }, pending: 'pending#22' } },
+		],
+	};
+	const trim = (source: string, value: number) => ({ kind: 'prop' as const, source, name: 'end', value });
+	const wire = (copies = ['index.tsx:clip', 'index.tsx:clip-2', 'index.tsx:clip-3']) =>
+		({ kind: 'reroll', source: 'index.tsx:clip', copies, views: expect.arrayContaining(['selected', 'active']) });
+
+	it('is written last, after the undos that put its copies back, naming the copies', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(trim('index.tsx:clip-2', 7));
+		writer.push(reroll());
+		writer.push(trim('index.tsx:title', 5));
+		mocks.write.mockResolvedValueOnce({ skipped: [], rerolled: ['index.tsx:clip'] });
+		await writer.flush();
+
+		expect(mocks.write.mock.calls[0]![1]).toEqual([
+			{ kind: 'set', source: 'index.tsx:clip-2', props: { end: 7 } },
+			{ kind: 'set', source: 'index.tsx:title', props: { end: 5 } },
+			wire(),
+		]);
+		expect(mocks.toast).not.toHaveBeenCalled();
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+
+	it('names the copies a write still out is naming, once it has', async () => {
+		const first = deferred<WriteResult>();
+		mocks.write.mockReturnValueOnce(first.promise);
+		const writer = api.createEditWriter('/project', world);
+		writer.push(respelled);
+		const flushing = writer.flush();
+		writer.push(reroll('pending#21', 'pending#22'));
+		first.resolve({ skipped: [], unrolled: ['index.tsx:clip'], ids: { 'pending#21': 'index.tsx:clip-2', 'pending#22': 'index.tsx:clip-3' } });
+		mocks.write.mockResolvedValueOnce({ skipped: [], rerolled: ['index.tsx:clip'] });
+		await flushing;
+
+		expect(mocks.write).toHaveBeenCalledTimes(2);
+		expect(mocks.write.mock.calls[1]![1]).toEqual([wire()]);
+	});
+
+	it('is said once when the file keeps the copies, and the file is put back up', async () => {
+		const reload = vi.fn();
+		const writer = api.createEditWriter('/project', world, reload);
+		writer.push(reroll());
+		await writer.flush();
+
+		expect(mocks.toast).toHaveBeenCalledTimes(1);
+		expect(mocks.toast).toHaveBeenCalledWith('The list was not put back', expect.anything());
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		await api.flushProjectEdits('/project');
+		expect(mocks.write).toHaveBeenCalledTimes(1);
+	});
+
+	it('and its redo cancel out before either is written: the items take back the names the file has for them', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(reroll());
+		writer.push(respelled);
+
+		expect(mocks.restamp).toHaveBeenCalledWith({ 'pending#21': 'index.tsx:clip-2', 'pending#22': 'index.tsx:clip-3' });
+		await writer.flush();
+		expect(mocks.write).not.toHaveBeenCalled();
+		expect(api.projectSaveState('/project').status).toBe('saved');
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+
+	it('cancels a redo not written yet, and with it what was said of its items meanwhile: the file has the list', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(respelled);
+		// Trims on the redone copies, and their undos: to the first item too, whose name is the list's in the file.
+		writer.push(trim('pending#21', 6));
+		writer.push(trim('index.tsx:clip', 2));
+		writer.push(trim('pending#21', 7));
+		writer.push(trim('index.tsx:clip', 3));
+		writer.push(reroll('pending#21', 'pending#22'));
+		writer.push(trim('index.tsx:title', 5));
+		await writer.flush();
+
+		expect(mocks.write).toHaveBeenCalledTimes(1);
+		expect(mocks.write.mock.calls[0]![1]).toEqual([{ kind: 'set', source: 'index.tsx:title', props: { end: 5 } }]);
+		expect(mocks.restamp).not.toHaveBeenCalledWith(expect.objectContaining({ 'pending#21': expect.anything() }));
+	});
+
+	it('is kept for a restart, and written then', async () => {
+		const writer = api.createEditWriter('/project', world);
+		writer.push(reroll());
+		expect(JSON.parse(storage.get(key('/project'))!).rerolls).toHaveLength(1);
+		vi.clearAllTimers();
+		vi.resetModules();
+		api = await import('./edits');
+		mocks.write.mockResolvedValueOnce({ skipped: [], rerolled: ['index.tsx:clip'] });
+		await api.recoverProjectEdits('/project');
+
+		expect(mocks.write.mock.calls[0]![1]).toEqual([wire()]);
+		expect(storage.has(key('/project'))).toBe(false);
+	});
+});

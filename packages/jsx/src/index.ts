@@ -16,14 +16,17 @@ export {
   ID_ATTR,
   LOOP_ATTR,
   LOOP_TAGS,
+  MAP_ATTR,
   SOURCE_ATTR,
+  formatDeclinedMap,
   formatSource,
   isCompositionTag,
   isLoopTag,
   isPropValue,
+  mapDecline,
   parseSource,
 } from "./source";
-export type { CompositionTag, PropValue } from "./source";
+export type { CompositionTag, MapDecline, PropValue } from "./source";
 export { useResolution, useTicker } from "./hooks";
 export type { Ticker } from "./hooks";
 export { INSPECT_TAG, INSPECT_TYPES, __inspect } from "./inspect";

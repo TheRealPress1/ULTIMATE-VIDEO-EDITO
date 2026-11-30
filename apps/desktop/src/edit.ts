@@ -12,10 +12,13 @@ import { IndentationText, Project, SyntaxKind } from "ts-morph";
 import { ID_ATTR, INSPECT_TAG, formatSource, isCompositionTag, isLoopTag, parseSource } from "@diffusionstudio/jsx";
 
 import { writeFileAtomic } from "./atomic";
+import { digestOf, fileDigest } from "./loop-stamp";
+import { spellDecline } from "./spell-shape";
 
 import type { PropValue } from "@diffusionstudio/jsx";
 import type {
   ArrowFunction,
+  CallExpression,
   FunctionExpression,
   JsxAttribute,
   JsxElement,
@@ -34,10 +37,14 @@ import type {
   SourceIteration,
   SourceMove,
   SourceRemove,
+  SourceReroll,
   SourceUnroll,
   SourceVariable,
+  Spelling,
+  UnrollDecline,
   WriteResult,
 } from "./edit-types";
+import type { BodyShape, LoopShape } from "./spell-shape";
 
 /** The opening half of a JSX element — where its attributes live. */
 type JsxTag = JsxOpeningElement | JsxSelfClosingElement;
@@ -76,8 +83,26 @@ const tagName = (tag: JsxTag): string => tag.getTagNameNode().getText();
 const attributeOf = (tag: JsxTag, name: string): JsxAttribute | undefined =>
   tag.getAttribute(name)?.asKind(SyntaxKind.JsxAttribute);
 
+/**
+ * The attribute an element is named by: the last `id` it carries that is a
+ * string, which is the one the compile stamps it with (see `sourcePlugin` in
+ * `./source`). An `id` written as an expression names nothing — the compile
+ * drops it unread — so an element with only one of those has no name yet, and
+ * is given one beside it (see `stampFile`) once rather than at every compile.
+ */
+function idAttributeOf(tag: JsxTag): JsxAttribute | undefined {
+  let named: JsxAttribute | undefined;
+  for (const attribute of tag.getAttributes()) {
+    const candidate = attribute.asKind(SyntaxKind.JsxAttribute);
+    if (candidate?.getNameNode().getText() === ID_ATTR && candidate.getInitializer()?.isKind(SyntaxKind.StringLiteral)) {
+      named = candidate;
+    }
+  }
+  return named;
+}
+
 const idOf = (tag: JsxTag): string | undefined =>
-  attributeOf(tag, ID_ATTR)?.getInitializer()?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
+  idAttributeOf(tag)?.getInitializer()?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
 
 /**
  * Ids live in text, which can be copied, so two elements can end up claiming
@@ -124,17 +149,52 @@ function idAllocator(taken: Set<string>): () => string {
   };
 }
 
+/**
+ * Names for the copies a loop is spelled out into: the nth copy of `clip` is
+ * `clip-n` (from 2, the first keeping the name), or the next number up that
+ * nothing in the file has, so the file says which copy came from what; drawn
+ * at random only when no such name will do.
+ */
+function copyNamer(taken: Set<string>, fallback: () => string): (id: string, nth: number) => string {
+  return (id, nth) => {
+    for (let n = nth; n < nth + 1000; n++) {
+      const candidate = `${id}-${n}`;
+      // Never a name `parseSource` would read as a position (see `idAllocator`).
+      if (taken.has(candidate) || Number.isInteger(Number(candidate))) continue;
+      taken.add(candidate);
+      return candidate;
+    }
+    return fallback();
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Values
 
-const round = (value: number): number => Math.round(value * 100) / 100;
+/**
+ * Numbers go to the microsecond, the grain the runtime keeps time at
+ * (`CONONICAL_TIME_BASE` in @diffusionstudio/runtime): every frame of every
+ * rate it plays comes back from that as the frame it was, so a clip lands in
+ * the file where the canvas showed it. `String` leaves off the zeros the
+ * rounding leaves behind, so a value that was short reads as it did.
+ */
+const MICROSECONDS = 1e6;
+
+function exact(value: number): number {
+  const scaled = Math.round(value * MICROSECONDS);
+  // Past what a double can count in microseconds, a value is as exact as it gets.
+  return Number.isSafeInteger(scaled) ? scaled / MICROSECONDS : value;
+}
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Whether two prop values say the same: as the file would spell them. */
+const samePropValue = (a: PropValue, b: PropValue): boolean => literalText(a) === literalText(b);
 
 /** A prop value as the JavaScript that would have produced it. */
 function literalText(value: PropValue): string {
   if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number") return String(round(value));
+  if (typeof value === "number") return String(exact(value));
   if (typeof value === "boolean" || value === null) return String(value);
   if (Array.isArray(value)) return `[${value.map(literalText).join(", ")}]`;
 
@@ -282,48 +342,172 @@ const elementOf = (tag: JsxTag): JsxElement | JsxSelfClosingElement =>
 type JsxBody = JsxElement | JsxSelfClosingElement | JsxFragment;
 type LoopCallback = ArrowFunction | FunctionExpression;
 
+/**
+ * What renders an element once per item: a `<For>`/`<Index>` around it, or
+ * a `.map` with it in its callback. Its `node` is the element or the call.
+ */
+type Loop = { kind: "for"; node: JsxElement } | { kind: "map"; node: CallExpression };
+
 const isLoopElement = (node: Node): node is JsxElement =>
   node.isKind(SyntaxKind.JsxElement) && isLoopTag(tagName(node.getOpeningElement()));
 
 /**
- * The nearest `<For>`/`<Index>` an element sits in the body of, if any. An
- * element there is rendered once per item, so a write to it — a prop, a child,
- * a move, a cut — would reach every iteration at once; the writer refuses
- * those, and unrolls the loop instead when asked to (see `SourceUnroll`).
+ * Past the parentheses around `node`, inward (`outward`: to what holds them).
+ * Babel, which `./source` reads the same code with, keeps none of them in
+ * its tree, so where they are must not change what the writer finds.
  */
-const loopOf = (element: Node): JsxElement | undefined => element.getAncestors().find(isLoopElement);
+function unparenthesized(node: Node, outward = false): Node | undefined {
+  let at: Node | undefined = node;
+  while (at?.isKind(SyntaxKind.ParenthesizedExpression)) at = outward ? at.getParent() : at.getExpression();
+  return at;
+}
 
-const inLoop = (tag: JsxTag): boolean => loopOf(elementOf(tag)) !== undefined;
+/** `xs.map(...)` or `(xs.map)(...)`, not `xs?.map(...)` or `xs["map"](...)`: the calls `./source` recognizes too. */
+function isMapCall(node: Node): node is CallExpression {
+  const call = node.asKind(SyntaxKind.CallExpression);
+  const callee = call && unparenthesized(call.getExpression())?.asKind(SyntaxKind.PropertyAccessExpression);
+  return !!call && !!callee && !call.hasQuestionDotToken() && !callee.hasQuestionDotToken() && callee.getName() === "map";
+}
+
+/** What a `.map` is written in, parentheses aside: in a placed one, the `{…}` its copies take the place of. */
+const holderOf = (call: CallExpression): Node | undefined => unparenthesized(call.getParentOrThrow(), true);
+
+/** The callback of a `.map`, when it is written out in the call. */
+function mapCallback(call: CallExpression): LoopCallback | undefined {
+  let first: Node | undefined = call.getArguments()[0];
+  while (first?.isKind(SyntaxKind.ParenthesizedExpression)) first = first.getExpression();
+  return first?.asKind(SyntaxKind.ArrowFunction) ?? first?.asKind(SyntaxKind.FunctionExpression);
+}
+
+/**
+ * The nearest loop an element is an item of, if any: a `<For>`/`<Index>` it
+ * sits in, or a `.map` it is written in the callback of.
+ */
+function loopOf(element: Node): Loop | undefined {
+  let child = element;
+  for (const ancestor of element.getAncestors()) {
+    if (isLoopElement(ancestor)) return { kind: "for", node: ancestor };
+    if (isMapCall(ancestor) && mapCallback(ancestor) && child === ancestor.getArguments()[0]) return { kind: "map", node: ancestor };
+    child = ancestor;
+  }
+  return undefined;
+}
+
+/**
+ * Whether an element sits in the body of a `<For>`/`<Index>`. It is rendered
+ * once per item there, so a write to it — a prop, a child, a move, a cut —
+ * would reach every iteration at once; the writer refuses those, and unrolls
+ * the loop instead when asked to (see `SourceUnroll`). Not so for a `.map`:
+ * an element the canvas shows once (a list of one) is the one element the
+ * file has, and has always been written to like any other — the canvas
+ * refuses an edit to an element shown more than once before it gets here.
+ */
+const inLoop = (tag: JsxTag): boolean => elementOf(tag).getAncestors().some(isLoopElement);
 
 const isBlankText = (node: Node): boolean =>
   node.isKind(SyntaxKind.JsxText) && node.containsOnlyTriviaWhiteSpaces();
 
-/**
- * What a loop renders per item: the JSX its callback returns, when the
- * callback is written out and returns nothing but JSX. Anything else — a
- * reference to a function declared elsewhere, a body with statements of its
- * own — computes its element in a way the source cannot be asked to spell out.
- */
-function loopBody(loop: JsxElement): { callback: LoopCallback; body: JsxBody } | undefined {
-  const children = loop.getJsxChildren().filter((child) => !isBlankText(child));
+/** The callback a loop renders its items with, when it is written out there. */
+function callbackOf(loop: Loop): LoopCallback | undefined {
+  if (loop.kind === "map") return mapCallback(loop.node);
+  const children = loop.node.getJsxChildren().filter((child) => !isBlankText(child));
   if (children.length !== 1) return undefined;
-
   const expression = children[0]!.asKind(SyntaxKind.JsxExpression)?.getExpression();
-  const callback = expression?.asKind(SyntaxKind.ArrowFunction) ?? expression?.asKind(SyntaxKind.FunctionExpression);
-  if (!callback) return undefined;
+  return expression?.asKind(SyntaxKind.ArrowFunction) ?? expression?.asKind(SyntaxKind.FunctionExpression);
+}
 
+/** What a callback returns, parentheses aside, or `statements` when its body does more than return. */
+function returnedBy(callback: LoopCallback): Node | "statements" {
   let returned: Node | undefined = callback.getBody();
   if (returned.isKind(SyntaxKind.Block)) {
     const statements = returned.getStatements();
-    if (statements.length !== 1) return undefined;
-    returned = statements[0]!.asKind(SyntaxKind.ReturnStatement)?.getExpression();
+    returned = statements.length === 1 ? statements[0]!.asKind(SyntaxKind.ReturnStatement)?.getExpression() : undefined;
+    if (!returned) return "statements";
   }
-  while (returned?.isKind(SyntaxKind.ParenthesizedExpression)) returned = returned.getExpression();
+  while (returned.isKind(SyntaxKind.ParenthesizedExpression)) returned = returned.getExpression();
+  return returned;
+}
 
+/** A self-closing `<For />` too: as `./source` counts lists. */
+const isLoopTagged = (node: Node): boolean => {
+  const tag = node.asKind(SyntaxKind.JsxElement)?.getOpeningElement() ?? node.asKind(SyntaxKind.JsxSelfClosingElement);
+  return tag !== undefined && isLoopTag(tagName(tag));
+};
+
+/** Whether JSX is in `node`, and a list, as `BodyShape` asks. */
+function holds(node: Node): { jsx: boolean; loop: boolean } {
+  const isJsx = (candidate: Node): boolean => JSX_KINDS.some((kind) => candidate.isKind(kind));
+  const isList = (candidate: Node): boolean => isMapCall(candidate) || isLoopTagged(candidate);
+  return {
+    jsx: isJsx(node) || node.getFirstDescendant(isJsx) !== undefined,
+    loop: isList(node) || node.getFirstDescendant(isList) !== undefined,
+  };
+}
+
+/** The tag an element is written with, when it is a plain name: what `./source` reads it as. */
+const plainTag = (tag: JsxTag): string => {
+  const name = tag.getTagNameNode();
+  return name.isKind(SyntaxKind.Identifier) ? name.getText() : "";
+};
+
+function childShapes(children: Node[]): BodyShape[] {
+  return children.flatMap((child): BodyShape[] => {
+    if (child.isKind(SyntaxKind.JsxText)) return isBlankText(child) ? [] : [{ kind: "text" }];
+    if (child.isKind(SyntaxKind.JsxExpression)) {
+      const expression = child.getExpression();
+      return expression ? [{ kind: "expression", ...holds(expression) }] : [];
+    }
+    return [bodyShape(child)];
+  });
+}
+
+/** `node` as `./spell-shape` reads it. */
+function bodyShape(node: Node): BodyShape {
+  const element = node.asKind(SyntaxKind.JsxElement);
+  if (element) return { kind: "element", tag: plainTag(element.getOpeningElement()), children: childShapes(element.getJsxChildren()) };
+  const closed = node.asKind(SyntaxKind.JsxSelfClosingElement);
+  if (closed) return { kind: "element", tag: plainTag(closed), children: [] };
+  const fragment = node.asKind(SyntaxKind.JsxFragment);
+  if (fragment) return { kind: "fragment", children: childShapes(fragment.getJsxChildren()) };
+  return { kind: "expression", ...holds(node) };
+}
+
+/**
+ * A loop as `./spell-shape` reads it; `./source` reads a `.map` the same way
+ * with Babel. A `<For>` in a `.map` the canvas saw render `once` is not in a
+ * list that renders it more than once; one in another `<For>` always is.
+ */
+function loopShape(loop: Loop, once = false): LoopShape {
+  const holder = loop.kind === "map" ? holderOf(loop.node) : undefined;
+  const placed = loop.kind === "for" || (
+    holder?.isKind(SyntaxKind.JsxExpression) === true
+    && (holder.getParent()?.isKind(SyntaxKind.JsxElement) === true || holder.getParent()?.isKind(SyntaxKind.JsxFragment) === true)
+  );
+  const callback = callbackOf(loop);
+  const returned = callback && returnedBy(callback);
+  return {
+    kind: loop.kind,
+    placed,
+    nested: loop.kind === "for" && once ? loop.node.getAncestors().some(isLoopElement) : loopOf(loop.node) !== undefined,
+    returns: returned === undefined || returned === "statements" ? returned : bodyShape(returned),
+  };
+}
+
+/**
+ * What a loop renders per item: the JSX its callback returns, when the
+ * callback is written out and returns nothing but JSX — what `spellDecline`
+ * lets through. Anything else — a reference to a function declared
+ * elsewhere, a body with statements of its own — computes its element in a
+ * way the source cannot be asked to spell out.
+ */
+function loopBody(loop: Loop): { callback: LoopCallback; body: JsxBody } | undefined {
+  const callback = callbackOf(loop);
+  const returned = callback && returnedBy(callback);
+  if (!callback || returned === undefined || returned === "statements") return undefined;
   const body =
-    returned?.asKind(SyntaxKind.JsxElement) ??
-    returned?.asKind(SyntaxKind.JsxSelfClosingElement) ??
-    returned?.asKind(SyntaxKind.JsxFragment);
+    returned.asKind(SyntaxKind.JsxElement) ??
+    returned.asKind(SyntaxKind.JsxSelfClosingElement) ??
+    returned.asKind(SyntaxKind.JsxFragment);
   return body === undefined ? undefined : { callback, body };
 }
 
@@ -341,6 +525,13 @@ function boundNames(callback: LoopCallback): Set<string> {
   }
   return names;
 }
+
+/**
+ * Whether the canvas said an iteration's element came out with no value for
+ * the prop `name`, rather than one it could not send (see `SourceIteration`).
+ */
+const cameOutWithout = (record: SourceIteration[string], name: string): boolean =>
+  !(name in record.props) && record.unsent !== undefined && !record.unsent.includes(name);
 
 /** Whether an attribute's value mentions any of `names`. */
 function mentions(attribute: JsxAttribute, names: Set<string>): boolean {
@@ -461,6 +652,28 @@ function isLiteral(node: Node): boolean {
   return false;
 }
 
+/**
+ * What a run of JSX says, element by element, whatever its layout: each
+ * element's tag, its attributes in any order but for its ids and those named
+ * in `ignoring`, and what it holds. Two runs that say the same render the same.
+ */
+function said(nodes: Node[], ignoring: ReadonlySet<string>): string {
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+  const one = (node: Node): string => {
+    const opening = node.asKind(SyntaxKind.JsxElement)?.getOpeningElement() ?? node.asKind(SyntaxKind.JsxSelfClosingElement);
+    if (!opening) return isBlankText(node) ? "" : JSON.stringify(flat(node.getText()));
+    const attributes = opening.getAttributes().flatMap((attribute) => {
+      const named = attribute.asKind(SyntaxKind.JsxAttribute);
+      if (!named) return [flat(attribute.getText())];
+      const name = named.getNameNode().getText();
+      return name === ID_ATTR || ignoring.has(name) ? [] : [`${name}=${flat(named.getInitializer()?.getText() ?? "")}`];
+    });
+    const children = node.asKind(SyntaxKind.JsxElement)?.getJsxChildren().map(one).filter(Boolean) ?? [];
+    return `<${tagName(opening)} ${attributes.sort().join(" ")}>${children.join("")}</>`;
+  };
+  return nodes.map(one).join("");
+}
+
 // ---------------------------------------------------------------------------
 // Files
 
@@ -489,16 +702,34 @@ interface OpenFile {
   text: string;
 }
 
+/** What a `.map`'s unroll left for putting the list back, before the write knows what it leaves the file as. */
+type Spelled = Omit<Spelling, "digest">;
+
 /** What one file's edits came to. */
 interface FileWrite {
   skipped: string[];
   ids: Record<string, string>;
   unrolled: string[];
+  declined: Record<string, UnrollDecline>;
+  rerolled: string[];
+  /** What the `.map`s it spelled out were, by the unroll's source. */
+  spelled: Map<string, Spelled>;
 }
 
 /** How an edit is named in `WriteResult.skipped`: its source, or the variable's `file:name`. */
 export const editLabel = (edit: SourceEdit): string =>
   edit.kind === "variable" ? formatSource(edit.file, edit.name) : edit.source;
+
+/** The sources an element edit leans on: the element it is addressed to, and where an insert or a move puts one. */
+const addresses = (edit: Exclude<SourceEdit, SourceVariable>): string[] =>
+  edit.kind === "insert" || edit.kind === "move"
+    ? [edit.source, edit.parent, ...(edit.before === undefined ? [] : [edit.before])]
+    : edit.kind === "reroll" ? [edit.source, ...edit.copies] : [edit.source];
+
+/** The sources an unroll's iterations name: the body's elements, and the copies the canvas has named for itself. */
+const loopSources = (edit: SourceUnroll): string[] =>
+  edit.iterations.flatMap((iteration) =>
+    Object.entries(iteration).flatMap(([source, { pending }]) => (pending ? [source, pending] : [source])));
 
 /**
  * The element a source names, resolved through the names this write has
@@ -645,6 +876,9 @@ class SourceWriter {
     const skipped: string[] = [];
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
+    const declined: Record<string, UnrollDecline> = {};
+    const rerolled: { file: string; source: string }[] = [];
+    const spelled = new Map<string, Map<string, Spelled>>();
 
     // Grouped by file: one parse and one write per file, however many elements
     // of it an edit touched. An insert lives in its parent's file, and a
@@ -695,20 +929,36 @@ class SourceWriter {
       skipped.push(...written.skipped);
       Object.assign(ids, written.ids);
       unrolled.push(...written.unrolled);
+      Object.assign(declined, written.declined);
+      rerolled.push(...written.rerolled.map((source) => ({ file, source })));
+      if (written.spelled.size) spelled.set(file, written.spelled);
     }
 
     const result: WriteResult = {
       skipped,
       ...(Object.keys(ids).length ? { ids } : {}),
       ...(unrolled.length ? { unrolled } : {}),
+      ...(Object.keys(declined).length ? { declined } : {}),
+      ...(rerolled.length ? { rerolled: rerolled.map(({ source }) => source) } : {}),
     };
     if (this.context.strict && skipped.length) return { skipped, error: `Could not save all changes: ${skipped.join(', ')}` };
-    if (this.context.commit) {
-      await this.context.commit([...this.files].flatMap(([path, open]) => {
-        const after = open.sourceFile.getFullText();
-        return after === open.text ? [] : [{ path, before: open.text, after }];
-      }), result);
-    } else await this.save();
+    const plan = [...this.files].flatMap(([path, open]) => {
+      const after = open.sourceFile.getFullText();
+      return after === open.text ? [] : [{ path, before: open.text, after }];
+    });
+    if (this.context.commit) await this.context.commit(plan, result);
+    else await this.save();
+    // Noted once the plan is out of this write's hands: one that never lands
+    // leaves a text behind that no file holds, which vouches for nothing.
+    for (const { path, before, after } of plan) this.context.lineage?.note(absolute(this.context.dir, path), before, after);
+    for (const { file, source } of rerolled) this.context.spellings?.forget(absolute(this.context.dir, file), source);
+    for (const [file, spellings] of spelled) {
+      const after = this.files.get(file)?.sourceFile.getFullText();
+      if (after === undefined) continue;
+      for (const [source, spelling] of spellings) {
+        this.context.spellings?.note(absolute(this.context.dir, file), source, { ...spelling, digest: fileDigest(after) });
+      }
+    }
     return result;
   }
 
@@ -718,17 +968,32 @@ class SourceWriter {
    * alone entirely.
    */
   private editFile(file: string, sourceFile: SourceFile, entries: SourceEdit[]): FileWrite | undefined {
-    const nextId = idAllocator(idsIn(sourceFile));
+    const taken = idsIn(sourceFile);
+    const nextId = idAllocator(taken);
+    const nameCopy = copyNamer(taken, nextId);
     const skipped: string[] = [];
     const ids: Record<string, string> = {};
     const unrolled: string[] = [];
+    const declined: Record<string, UnrollDecline> = {};
+    const rerolled: string[] = [];
+    const spelled = new Map<string, Spelled>();
     // The ids of everything the removes so far took out of the tree.
     const cut = new Set<string>();
+    // What the loops declined so far rendered, by the sources the canvas knows
+    // it by. An edit to one of them would be an edit to the loop, which the
+    // file still has (see `inLoop`): it goes with the loop instead of failing
+    // the write, and so does anything that would have been made under one.
+    const declinedSources = new Set<string>();
 
     try {
       for (const edit of entries) {
         if (edit.kind === "variable") {
           if (!this.setVariable(sourceFile, edit)) skipped.push(`${editLabel(edit)} (variable)`);
+          continue;
+        }
+
+        if (addresses(edit).some((source) => declinedSources.has(source))) {
+          if (edit.kind === "insert") declinedSources.add(edit.source);
           continue;
         }
 
@@ -748,8 +1013,19 @@ class SourceWriter {
         }
 
         if (edit.kind === "unroll") {
-          if (this.unrollLoop(file, sourceFile, edit, ids, nextId)) unrolled.push(edit.source);
-          else skipped.push(`${edit.source} (loop)`);
+          const outcome = this.unrollLoop(file, sourceFile, edit, ids, nameCopy);
+          if (typeof outcome === "object") {
+            unrolled.push(edit.source);
+            if (outcome.spelled) spelled.set(edit.source, outcome.spelled);
+          } else {
+            declined[edit.source] = outcome;
+            for (const source of loopSources(edit)) declinedSources.add(source);
+          }
+          continue;
+        }
+
+        if (edit.kind === "reroll") {
+          if (this.rerollList(file, sourceFile, edit, ids)) rerolled.push(edit.source);
           continue;
         }
 
@@ -813,7 +1089,7 @@ class SourceWriter {
 
     // The tree an edit leaves behind answers for itself before it is printed.
     this.dropUnparsed([file]);
-    return this.files.has(file) ? { skipped, ids, unrolled } : undefined;
+    return this.files.has(file) ? { skipped, ids, unrolled, declined, rerolled, spelled } : undefined;
   }
 
   /**
@@ -990,35 +1266,57 @@ class SourceWriter {
   }
 
   /**
-   * Replaces the loop around one element with its iterations written out.
-   * The body — the JSX the loop's callback returns — is copied once per
-   * iteration, keeping the author's layout; then each copy's elements take
-   * the props that iteration rendered, spelled as literals, and lose the
-   * spreads those props came from. The first copy keeps the body's ids, the
-   * rest are named afresh and answered for in `ids`.
+   * Replaces the loop around one element — a `<For>`/`<Index>`, or the
+   * `{xs.map(...)}` it is written in — with its iterations written out. The
+   * body (the JSX the loop's callback returns) is copied once per iteration,
+   * keeping the author's layout; then each copy's elements take the props that
+   * iteration rendered, spelled as literals, and lose the spreads those props
+   * came from. An attribute that does not lean on the item and came out the
+   * same for every item stays as it was written (`x={MARGIN}`, an `@inspect`
+   * variable, which goes on driving every copy), and so does a text that does
+   * not. A copy goes without an attribute its iteration came out undefined
+   * for (an optional field). The first copy keeps the body's ids; the others
+   * are named after them (`clip-2`, `clip-3`), and answered for in `ids`.
+   * Of a `.map`, what it took the place of and what it wrote there come back
+   * (`spelled`), for an undo to put the list back by (see `rerollList`).
    *
-   * False when the loop is not one the source can be asked to spell out: no
-   * loop around the element, a loop within a loop, a callback that computes
+   * Returns why it would not, and leaves the tree as it was, when the loop is
+   * not the one the canvas rendered any more (`stale`): the element is gone or
+   * out of its loop, or someone other than the canvas has written to the file
+   * since it was compiled, anywhere in it (see `SourceUnroll.loop`). Also when
+   * it is not one the source can be asked to spell out (`unsupported`): what
+   * `spellDecline` turns down — a loop within a loop, a callback that computes
    * rather than returns JSX, a body with anything but composition elements in
    * it (a component's props are its own, and control flow renders on its own
-   * terms), an attribute that leans on the item and that the canvas did not
-   * report a value for, or an iteration the canvas knows less about than the
-   * body asks.
+   * terms) — an element of the body with no name, an attribute that leans on
+   * the item and that the canvas has no value for (code, which it cannot
+   * send), or an iteration the canvas knows less about than the body asks.
    */
   private unrollLoop(
     file: string,
     sourceFile: SourceFile,
     edit: SourceUnroll,
     ids: Record<string, string>,
-    nextId: () => string,
-  ): boolean {
+    nameCopy: (id: string, nth: number) => string,
+  ): UnrollDecline | { spelled?: Spelled } {
     const locator = locate(edit.source, ids)?.locator;
     const tag = locator === undefined ? undefined : findTag(sourceFile, locator);
     const loop = tag === undefined ? undefined : loopOf(elementOf(tag));
-    if (!tag || !loop || loopOf(loop)) return false;
+    if (!tag || !loop) return "stale";
+    // Held against the file as this write found it, not as the edits before
+    // this one in it left it. A stamp that carries no digest (one an older
+    // build made) says nothing the file can be held against, and spelling out
+    // from it could be just as stale: it is declined too.
+    const digest = digestOf(edit.loop);
+    if (digest === undefined) return "stale";
+    const found = this.files.get(file)!.text;
+    const lineage = this.context.lineage;
+    if (!(lineage ? lineage.descends(absolute(this.context.dir, file), found, digest) : fileDigest(found) === digest)) return "stale";
 
+    // The same answer the compile gave the canvas (see `./spell-shape`).
+    if (spellDecline(loopShape(loop, edit.once === true))) return "unsupported";
     const shape = loopBody(loop);
-    if (!shape) return false;
+    if (!shape) return "unsupported";
     const bound = boundNames(shape.callback);
 
     // What the canvas said, by id: every key must name an element of this file.
@@ -1027,63 +1325,85 @@ class SourceWriter {
       const byId = new Map<string, SourceIteration[string]>();
       for (const [source, record] of Object.entries(iteration)) {
         const address = parseSource(source);
-        if (address?.file !== file || typeof address.locator !== "string") return false;
+        if (address?.file !== file || typeof address.locator !== "string") return "unsupported";
         byId.set(address.locator, record);
       }
       iterations.push(byId);
     }
-    if (!iterations.length) return false;
+    if (!iterations.length) return "unsupported";
 
-    // The body's top-level elements: the copies are their text.
-    const roots: (JsxElement | JsxSelfClosingElement)[] = [];
-    for (const child of shape.body.isKind(SyntaxKind.JsxFragment) ? shape.body.getJsxChildren() : [shape.body]) {
-      if (isBlankText(child)) continue;
-      if (child.isKind(SyntaxKind.JsxElement) || child.isKind(SyntaxKind.JsxSelfClosingElement)) roots.push(child);
-      else return false;
-    }
-    if (!roots.length) return false;
+    // The body's top-level elements: the copies are their text. What else a
+    // body may hold, `spellDecline` has turned down already.
+    const roots = (shape.body.isKind(SyntaxKind.JsxFragment) ? shape.body.getJsxChildren() : [shape.body])
+      .filter((child) => !isBlankText(child))
+      .flatMap((child) => child.asKind(SyntaxKind.JsxElement) ?? child.asKind(SyntaxKind.JsxSelfClosingElement) ?? []);
+    if (!roots.length) return "unsupported";
 
     // Checked before anything is touched: every element of the body is a named
-    // composition element every iteration accounts for, holds only what a copy
-    // can hold, and keeps no attribute that would be left pointing at the item.
+    // element every iteration accounts for, and keeps no attribute that would
+    // be left pointing at the item. Noted on the way: what each says the same
+    // for every item without leaning on it, which its copies keep as written,
+    // and what came out undefined for some items, which their copies go
+    // without.
     const bodyTags = roots.flatMap(tagsIn);
     const bodyIds: string[] = [];
+    const kept = new Map<string, Set<string>>();
+    const optional = new Map<string, Set<string>>();
+    const keptText = new Set<string>();
     for (const bodyTag of bodyTags) {
       const id = idOf(bodyTag);
-      if (!isCompositionTag(tagName(bodyTag)) || !id || bodyIds.includes(id)) return false;
-      if (!iterations.every((iteration) => iteration.has(id))) return false;
+      if (!isCompositionTag(tagName(bodyTag)) || !id || bodyIds.includes(id)) return "unsupported";
+      if (!iterations.every((iteration) => iteration.has(id))) return "unsupported";
       bodyIds.push(id);
+      const records = iterations.map((iteration) => iteration.get(id)!);
 
+      // A spread can say any of the props again, so behind one nothing is
+      // known to say what it was written to.
+      const spread = bodyTag.getAttributes().some((attribute) => attribute.isKind(SyntaxKind.JsxSpreadAttribute));
+      const same = new Set<string>();
+      const absent = new Set<string>();
       for (const attribute of bodyTag.getAttributes()) {
         if (!attribute.isKind(SyntaxKind.JsxAttribute)) continue;
         const name = attribute.getNameNode().getText();
         if (name === ID_ATTR) continue;
-        if (iterations.every((iteration) => name in iteration.get(id)!.props)) continue;
-        if (mentions(attribute, bound)) return false;
+        const leans = mentions(attribute, bound);
+        if (records.every((record) => name in record.props)) {
+          if (!spread && !leans && records.every((record) => samePropValue(record.props[name]!, records[0]!.props[name]!))) same.add(name);
+          continue;
+        }
+        // Undefined for some items (`sourceIn={shot.sourceIn}`, a field some
+        // shots leave out), or for all: as written it would lean on an item no
+        // copy has, so it goes, and the copies say what the others rendered.
+        // What leans on nothing and came out undefined for every item stays.
+        if (records.every((record) => name in record.props || cameOutWithout(record, name))) {
+          if (leans || records.some((record) => name in record.props)) absent.add(name);
+          continue;
+        }
+        if (leans) return "unsupported";
       }
+      kept.set(id, same);
+      optional.set(id, absent);
 
       const element = elementOf(bodyTag);
-      if (element.isKind(SyntaxKind.JsxSelfClosingElement)) continue;
-      const text = isTextTag(bodyTag);
-      for (const child of element.getJsxChildren()) {
-        if (isBlankText(child)) continue;
-        if (child.isKind(SyntaxKind.JsxText) || child.isKind(SyntaxKind.JsxExpression)) {
-          if (!text) return false;
-        } else if (child.isKind(SyntaxKind.JsxElement) || child.isKind(SyntaxKind.JsxSelfClosingElement)) {
-          if (text) return false;
-        } else {
-          return false;
-        }
-      }
+      if (
+        isTextTag(bodyTag) && element.isKind(SyntaxKind.JsxElement)
+        && !element.getJsxChildren().some((child) => child.getDescendantsOfKind(SyntaxKind.Identifier).some((name) => bound.has(name.getText())))
+        && records.every((record) => (record.text ?? "") === (records[0]!.text ?? ""))
+      ) keptText.add(id);
     }
 
     // Before any indentation is measured: ts-morph counts it in units of a
     // setting it does not learn from the file on its own.
     matchIndentation(sourceFile);
-    const indent = loop.getIndentationText();
+    // What the copies take the place of: the loop element, or the `{…}` the `.map` is written in.
+    const replaced = loop.kind === "for" ? loop.node : holderOf(loop.node)!;
+    const indent = replaced.getIndentationText();
+    const original = replaced.getText();
+    // Read before the copies replace them: the first copy's first element and the last copy's last are the run they make.
+    const rootIds = roots.map((root) => idOf(tagsIn(root)[0]!)!);
 
     // Each copy: the roots' text at the loop's indentation, with the ids of
-    // every copy but the first swapped for fresh ones — by span, so the copies
+    // every copy but the first swapped for its own — by span, so the copies
     // read exactly as the body does otherwise.
     const minted: Map<string, string>[] = iterations.map(() => new Map());
     const copies = iterations.map((iteration, index) =>
@@ -1094,8 +1414,8 @@ class SourceWriter {
             const swaps = tagsIn(root)
               .map((bodyTag) => {
                 const id = idOf(bodyTag)!;
-                const initializer = attributeOf(bodyTag, ID_ATTR)!.getInitializer()!;
-                const fresh = nextId();
+                const initializer = idAttributeOf(bodyTag)!.getInitializer()!;
+                const fresh = nameCopy(id, index + 1);
                 minted[index]!.set(id, fresh);
                 const pending = iteration.get(id)!.pending;
                 if (pending) ids[pending] = formatSource(file, fresh);
@@ -1108,7 +1428,7 @@ class SourceWriter {
         })
         .join(`\n${indent}`),
     );
-    sourceFile.replaceText([loop.getStart(), loop.getEnd()], copies.join(`\n${indent}`));
+    sourceFile.replaceText([replaced.getStart(), replaced.getEnd()], copies.join(`\n${indent}`));
 
     // Now every copy's elements answer to a name of their own: give each what
     // its iteration rendered, one attribute at a time and re-found after each
@@ -1123,24 +1443,92 @@ class SourceWriter {
           return copy;
         };
 
-        // The spreads are what the recorded props stand in for.
-        for (let spread = found().getAttributes().find((a) => a.isKind(SyntaxKind.JsxSpreadAttribute)); spread; ) {
-          spread.remove();
-          spread = found().getAttributes().find((a) => a.isKind(SyntaxKind.JsxSpreadAttribute));
-        }
+        // The spreads are what the recorded props stand in for. An id other
+        // than the one the copy is named by goes too: it names nothing (the
+        // compile reads only that one), and written as an expression it leans
+        // on the item, which no copy has any more.
+        const stray = () => {
+          const copy = found();
+          const named = idAttributeOf(copy);
+          return copy.getAttributes().find((attribute) =>
+            attribute.isKind(SyntaxKind.JsxSpreadAttribute) ||
+            (attribute !== named && attribute.getNameNode().getText() === ID_ATTR));
+        };
+        for (let attribute = stray(); attribute; attribute = stray()) attribute.remove();
         for (const [name, value] of Object.entries(record.props)) {
-          setProp(found(), name, value);
+          if (!kept.get(bodyId)!.has(name)) setProp(found(), name, value);
+        }
+        for (const name of optional.get(bodyId)!) {
+          if (name in record.props) continue;
+          const named = () => found().getAttributes().find((attribute) =>
+            attribute.isKind(SyntaxKind.JsxAttribute) && attribute.getNameNode().getText() === name);
+          for (let attribute = named(); attribute; attribute = named()) attribute.remove();
         }
 
         const element = elementOf(found());
-        if (element.isKind(SyntaxKind.JsxElement) && isTextTag(element.getOpeningElement())) {
+        if (element.isKind(SyntaxKind.JsxElement) && isTextTag(element.getOpeningElement()) && !keptText.has(bodyId)) {
           const content = record.text ? jsxText(record.text) : "";
           sourceFile.replaceText([element.getOpeningElement().getEnd(), element.getClosingElement().getStart()], content);
         }
       }
     }
 
+    if (loop.kind !== "map") return {};
+    const first = findTag(sourceFile, rootIds[0]!);
+    const last = findTag(sourceFile, minted.at(-1)!.get(rootIds.at(-1)!) ?? rootIds.at(-1)!);
+    if (!first || !last) throw new Error("the copies are gone");
+    const written = sourceFile.getFullText().slice(elementOf(first).getStart(), elementOf(last).getEnd());
+    return { spelled: { text: original, indent, written } };
+  }
+
+  /**
+   * Puts back a `.map` a write of the canvas's spelled out (see `unrollLoop`):
+   * the copies, from the first one's start to the last one's end, give way to
+   * the `{…}` they took the place of, at the indentation they are at now.
+   *
+   * False, with the tree left as it was, unless the writer has what that write
+   * spelled out (see `SourceSpellings`), the file is the one it left or what
+   * the canvas's writes made of it since (anyone else's change, anywhere in the
+   * file, could be one the list was written from: an agent filling in the
+   * data the copies were made from, or emptying it out), and the copies are
+   * what it wrote: side by side in one element, nothing between them, and
+   * saying the same, element by element, but for their ids (an undo can put a
+   * copy back under a new one) and the attributes `views` names.
+   */
+  private rerollList(file: string, sourceFile: SourceFile, edit: SourceReroll, ids: Record<string, string>): boolean {
+    const path = absolute(this.context.dir, file);
+    const spelling = this.context.spellings?.get(path, edit.source);
+    if (!spelling) return false;
+    const found = this.files.get(file)!.text;
+    const lineage = this.context.lineage;
+    if (!(lineage ? lineage.descends(path, found, spelling.digest) : fileDigest(found) === spelling.digest)) return false;
+
+    const copies: (JsxElement | JsxSelfClosingElement)[] = [];
+    for (const source of edit.copies) {
+      const address = locate(source, ids);
+      const tag = address?.file === file && typeof address.locator === "string" ? findTag(sourceFile, address.locator) : undefined;
+      if (!tag || loopOf(elementOf(tag))) return false;
+      copies.push(elementOf(tag));
+    }
+    const parent = copies[0]?.getParent();
+    const siblings = (parent?.asKind(SyntaxKind.JsxElement) ?? parent?.asKind(SyntaxKind.JsxFragment))?.getJsxChildren().filter((child) => !isBlankText(child));
+    const at = siblings?.indexOf(copies[0]!) ?? -1;
+    if (at === -1 || copies.some((copy, index) => siblings![at + index] !== copy)) return false;
+
+    const views = new Set(edit.views);
+    if (said(copies, views) !== said(this.parsedRun(spelling.written), views)) return false;
+
+    matchIndentation(sourceFile);
+    const indent = copies[0]!.getIndentationText();
+    sourceFile.replaceText([copies[0]!.getStart(), copies.at(-1)!.getEnd()], reindent(spelling.text, spelling.indent, indent));
     return true;
+  }
+
+  /** The elements a run of JSX text holds, side by side: read in a file of its own, outside the project's. */
+  private parsedRun(text: string): Node[] {
+    const scratch = this.project.createSourceFile("/.reroll/run.tsx", `<>${text}</>;`, { overwrite: true });
+    const fragment = scratch.getFirstDescendantByKind(SyntaxKind.JsxFragment);
+    return fragment?.getJsxChildren().filter((child) => !isBlankText(child)) ?? [];
   }
 }
 

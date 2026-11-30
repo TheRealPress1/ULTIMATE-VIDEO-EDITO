@@ -3,13 +3,14 @@ import type { AuthoredTree } from '@diffusionstudio/reconciler';
 import type { World } from 'koota';
 import type { CapturedNode, EntityEdit } from './editor';
 
-const mocks = vi.hoisted(() => ({ editor: vi.fn(), flush: vi.fn(), render: vi.fn(), focus: vi.fn(), analyze: vi.fn(), transcript: vi.fn(), audio: vi.fn(), silence: vi.fn(), ipc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ editor: vi.fn(), flush: vi.fn(), render: vi.fn(), focus: vi.fn(), analyze: vi.fn(), transcript: vi.fn(), audio: vi.fn(), silence: vi.fn(), ipc: vi.fn(), unspellable: vi.fn() }));
 vi.mock('@/lib/local-transcription', () => ({ transcribeLocally: mocks.transcript }));
 vi.mock('@/lib/ipc', () => ({ mainBridge: { call: mocks.ipc } }));
 vi.mock('./scene-audio', () => ({ encodeSceneAudio: mocks.audio }));
 vi.mock('./transcript-edit-silence', () => ({ detectTranscriptEditSilences: mocks.silence }));
 vi.mock('./timing', () => ({ editPlayhead: vi.fn() }));
 vi.mock('./editor', () => ({ getDocumentEditor: mocks.editor, isPendingSource: (source: string) => source.startsWith('pending#') }));
+vi.mock('./generated-elements', () => ({ makeEditableRefusal: mocks.unspellable }));
 vi.mock('@/projects/edits', () => ({ flushProjectEdits: mocks.flush }));
 vi.mock('@diffusionstudio/reconciler', () => ({
 	renderAuthored: mocks.render,
@@ -106,6 +107,7 @@ function fixture() {
 			emit({ kind: 'prop', source: entity.source, name, value: value as never, previous: previous as never });
 		}),
 		discardPending: vi.fn((source: string) => { const entity = all.find((item) => item.source === source); if (entity) destroy(entity); }),
+		blocked: vi.fn((_entity: FakeEntity): 'locked' | 'generated' | null => null),
 		activate: vi.fn(), select: vi.fn(), reportEdit: vi.fn(),
 	};
 	mocks.editor.mockReturnValue(editor);
@@ -126,6 +128,7 @@ function fixture() {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.render.mockImplementation((tree) => tree);
+	mocks.unspellable.mockReturnValue(undefined);
 	mocks.audio.mockResolvedValue(new Blob(['audio']));
 	mocks.silence.mockResolvedValue({ silences: [{ start: 4.2, end: 5.8 }], levels: { floor: -62.5, sound: -18, threshold: -48.4 } });
 	mocks.transcript.mockResolvedValue([{ text: 'Hello um world. Next thought.', words: [
@@ -217,6 +220,49 @@ describe('current timeline transcript transaction', () => {
 		f.editor.insertElement.mockImplementationOnce(insert).mockImplementationOnce((parent, render) => { f.create(render() as AuthoredTree, parent); throw new Error('Render failed'); });
 		await expect(applyTranscriptEdit(f.world, '/project', f.original as never, snapshot.revision, ranges)).rejects.toThrow('Render failed');
 		expect(f.original.children.filter((node) => node.alive)).toEqual([f.clip, f.captions]);
+	});
+
+	it('refuses a scene whose layers its code renders from a list, before any audio work, rather than leave them beside the cut', async () => {
+		const f = fixture();
+		f.editor.blocked.mockImplementation((node) => node === f.clip ? 'generated' : null);
+		await expect(prepareTranscriptEdit(f.world, '/project', f.original as never)).rejects.toThrow(/come from a list in the project's code.*Make clips editable/);
+		expect(mocks.audio).not.toHaveBeenCalled(); expect(mocks.transcript).not.toHaveBeenCalled();
+
+		// Rendered from a list after the inspection: nothing is saved, stored or changed.
+		f.editor.blocked.mockReturnValue(null);
+		const snapshot = await prepareTranscriptEdit(f.world, '/project', f.original as never);
+		f.editor.blocked.mockImplementation((node) => node === f.original ? 'generated' : null);
+		await expect(applyTranscriptEdit(f.world, '/project', f.original as never, snapshot.revision, ranges)).rejects.toThrow(/come from a list/);
+		expect(mocks.ipc).not.toHaveBeenCalled(); expect(f.library.store).not.toHaveBeenCalled(); expect(f.editor.insertElement).not.toHaveBeenCalled();
+		expect(f.original.children.filter((node) => node.alive)).toEqual([f.clip, f.captions]);
+	});
+
+	it('sends the person to Make clips editable only when it can write the layers out', async () => {
+		const f = fixture();
+		f.editor.blocked.mockImplementation((node) => node === f.clip ? 'generated' : null);
+		// A component used twice, say, or a <For> the editor cannot write out: the command would only say no, if offered at all.
+		mocks.unspellable.mockReturnValue("It is built by a component, or by a list the editor can't find in the code.");
+		const refused = await prepareTranscriptEdit(f.world, '/project', f.original as never).catch((error: Error) => error);
+		expect(mocks.unspellable).toHaveBeenCalledWith(f.world, f.clip);
+		expect(refused).toBeInstanceOf(Error);
+		expect((refused as Error).message).toMatch(/Make clips editable can't write them out\. It is built by a component.*Write each clip as its own element with a literal id/);
+		expect((refused as Error).message).not.toMatch(/right-click/);
+		expect(mocks.audio).not.toHaveBeenCalled();
+	});
+
+	it('refuses a scene with a locked track the same way', async () => {
+		const f = fixture();
+		f.editor.blocked.mockImplementation((node) => node === f.captions ? 'locked' : null);
+		await expect(prepareTranscriptEdit(f.world, '/project', f.original as never)).rejects.toThrow(/locked track or clip.*Unlock it/);
+		expect(mocks.audio).not.toHaveBeenCalled();
+	});
+
+	it('takes the cut back out when the editor leaves an original layer in place', async () => {
+		const f = fixture(); const snapshot = await prepareTranscriptEdit(f.world, '/project', f.original as never);
+		f.editor.remove.mockImplementationOnce(() => []);
+		await expect(applyTranscriptEdit(f.world, '/project', f.original as never, snapshot.revision, ranges)).rejects.toThrow('original layers could not be taken out');
+		expect(f.original.children.filter((node) => node.alive)).toEqual([f.clip, f.captions]);
+		expect(f.original.props.workarea).toEqual([1, 20]);
 	});
 
 	it('reports an applied edit explicitly when final saving fails', async () => {

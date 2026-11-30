@@ -12,10 +12,11 @@
  *
  * The record keeps what `authoredElement` reads off an entity, so the two can
  * be compared: the tag a project used, the props it gave (the source stamp and
- * loop mark apart, as in the runtime document), and the text a `<text>` holds.
+ * loop and `.map` marks apart, as in the runtime document), and the text a
+ * `<text>` holds.
  */
 
-import { LOOP_ATTR, SOURCE_ATTR } from '@diffusionstudio/jsx';
+import { LOOP_ATTR, MAP_ATTR, SOURCE_ATTR } from '@diffusionstudio/jsx';
 import { createSignal } from 'solid-js';
 
 import { evaluate } from './evaluate';
@@ -34,6 +35,8 @@ export interface RecordedNode {
 	source?: string;
 	/** The loop mark (`LOOP_ATTR`), when a loop rendered the element. */
 	loop?: string;
+	/** The `.map` mark (`MAP_ATTR`), when a `.map` rendered the element. */
+	map?: string;
 	props: Record<string, unknown>;
 	parent: RecordedNode | null;
 	children: RecordedNode[];
@@ -100,6 +103,8 @@ class RecordingDocument implements ProjectDocument<RecordedNode> {
 			target.source = typeof value === 'string' && value ? value : undefined;
 		} else if (name === LOOP_ATTR) {
 			target.loop = typeof value === 'string' && value ? value : undefined;
+		} else if (name === MAP_ATTR) {
+			target.map = typeof value === 'string' && value ? value : undefined;
 		} else if (target === this.stage) {
 			// The stage keeps no props of its own (see the runtime document), only its background.
 			if (name === 'background') this.background = value;

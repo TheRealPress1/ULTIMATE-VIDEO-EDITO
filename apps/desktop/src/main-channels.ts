@@ -10,7 +10,7 @@
 // Tool calls from the MCP server use their own wire (DAPI_WIRE in
 // @diffusionstudio/dapi), in the other direction: main asks, the renderer answers.
 import type { LogEntry, ScreenshotResult, ToolArgs, ToolOutput, EditingStyle } from "@diffusionstudio/dapi";
-import type { SourceEdit, WriteResult } from "./edit-types";
+import type { CompileResult, SourceEdit, WritePlan, WriteResult } from "./edit-types";
 import type { AgentId } from "./mcp-config";
 import type { EditorId, EditorInfo } from "./editors";
 import type { OlderCopy } from "./older-copies";
@@ -180,6 +180,7 @@ export const MAIN_CHANNELS = {
   PROJECTS_DELETE: "projects:delete",
   PROJECTS_COMPILE: "projects:compile",
   PROJECTS_WRITE: "projects:write",
+  PROJECTS_PLAN_WRITE: "projects:plan-write",
   PROJECTS_VERSIONS: "projects:versions",
   PROJECTS_COLLECT_PICK: "projects:collect-pick",
   PROJECTS_COLLECT: "projects:collect",
@@ -264,10 +265,7 @@ export type ProjectInfo = {
   draft: boolean;
 };
 
-export type CompileResult =
-  { ok: true; code: string } | { ok: false; error: string };
-
-export type { SourceEdit, WriteResult };
+export type { CompileResult, SourceEdit, WritePlan, WriteResult };
 export type { AgentId };
 export type { EditorId, EditorInfo };
 export type { MissingProjectChoice };
@@ -556,6 +554,10 @@ export type MainRequestMap = {
   [MAIN_CHANNELS.PROJECTS_WRITE]: {
     request: { dir: string; edits: SourceEdit[]; operationId?: string };
     response: WriteResult;
+  };
+  [MAIN_CHANNELS.PROJECTS_PLAN_WRITE]: {
+    request: { dir: string; edits: SourceEdit[] };
+    response: WritePlan;
   };
   [MAIN_CHANNELS.PROJECTS_WATCH]: { request: { dir: string }; response: void };
   [MAIN_CHANNELS.PROJECTS_UNWATCH]: {

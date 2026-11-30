@@ -23,8 +23,11 @@ import { mainBridge } from "./main-manager";
 import { MAIN_CHANNELS } from "./main-channels";
 import { applyEdits, editLabel, stampProject } from "./edit";
 import { migrateGenerations } from "./legacy-generations";
+import { WriteLineage } from "./loop-stamp";
+import { SpellLedger } from "./spell-ledger";
 import { canonicalizeTagsPlugin, inspectPlugin, sourcePlugin } from "./source";
-import type { CompileResult, FsEntry, FsStat, ProjectInfo, SourceEdit, WriteResult } from "./main-channels";
+import { planWrite } from "./write-plan";
+import type { CompileResult, FsEntry, FsStat, ProjectInfo, SourceEdit, WritePlan, WriteResult } from "./main-channels";
 import type { SourceContext } from "./edit";
 import { commitProjectWrite, recoverProjectWrites, withProjectLock, type ProjectFileWrite } from './project-write-transactions';
 import { createProjectVersion, recoverProjectVersionRestore } from './project-versions';
@@ -1004,8 +1007,12 @@ async function projectBabelPlugins(root: string, entry: string): Promise<PluginI
   return partial.options.plugins ?? [];
 }
 
-/** Runs project sources (not node_modules) through Solid's universal JSX transform. */
-function solidLoader(root: string, projectPlugins: PluginItem[]): Plugin {
+/**
+ * Runs project sources (not node_modules) through Solid's universal JSX
+ * transform. A file `texts` has (by project-relative path) is compiled as it
+ * says rather than as the disk does: a write being planned (see `planWrite`).
+ */
+function solidLoader(root: string, projectPlugins: PluginItem[], texts: ReadonlyMap<string, string> = new Map()): Plugin {
   const { transformAsync } = load<Babel>("@babel/core");
   return {
     name: "solid-universal",
@@ -1015,10 +1022,11 @@ function solidLoader(root: string, projectPlugins: PluginItem[]): Plugin {
         if (name.startsWith("..") || name.includes(`${sep}node_modules${sep}`) || name.startsWith(`node_modules${sep}`)) {
           return undefined;
         }
-        const source = await readFile(args.path, "utf8");
         // The project-relative name is half of every element's id, so it is
         // spelled the one way both directions of ./source spell it.
-        const result = await transformAsync(source, babelOptions(name.split(sep).join("/"), args.path, projectPlugins));
+        const file = name.split(sep).join("/");
+        const source = texts.get(file) ?? await readFile(args.path, "utf8");
+        const result = await transformAsync(source, babelOptions(file, args.path, projectPlugins));
         return { contents: result?.code ?? "", loader: "js" };
       });
     },
@@ -1069,6 +1077,11 @@ async function compileProjectUnlocked(dir: string): Promise<CompileResult> {
   // the canvas are durable ones. A fully keyed project is not written to.
   await stampProject(sourceContext(dir));
 
+  return bundleProject(dir, entry);
+}
+
+/** The project's bundle, from its files as they are — or, for those in `texts`, as a planned write has them. Writes nothing. */
+async function bundleProject(dir: string, entry: string, texts?: ReadonlyMap<string, string>): Promise<CompileResult> {
   // esbuild resolves symlinks, so the loader has to match on real paths.
   const root = await realpath(dir);
 
@@ -1087,7 +1100,7 @@ async function compileProjectUnlocked(dir: string): Promise<CompileResult> {
     const result = await build({
       ...BUILD_OPTIONS,
       entryPoints: [join(root, entry)],
-      plugins: [solidLoader(root, projectPlugins)],
+      plugins: [solidLoader(root, projectPlugins, texts)],
     });
     return { ok: true, code: result.outputFiles![0]!.text };
   } catch (error) {
@@ -1097,6 +1110,15 @@ async function compileProjectUnlocked(dir: string): Promise<CompileResult> {
 
 // ---------------------------------------------------------------------------
 // Write
+
+/**
+ * What the canvas's writes made of the files they wrote, so a later one can
+ * tell them from everyone else's (see `WriteLineage`).
+ */
+const canvasLineage = new WriteLineage();
+
+/** What the canvas's writes spelled out of a `.map`, so an undo can put the list back (see `SpellLedger`). */
+const canvasSpellings = new SpellLedger();
 
 /**
  * Writes values the editor arrived at back into the JSX that produced them.
@@ -1114,7 +1136,7 @@ export async function writeProject(dir: string, edits: SourceEdit[], operationId
         // Protect the starting point even for writes from a newly attached agent.
         await automaticProjectVersion(dir);
         let files: ProjectFileWrite[] = [];
-        const result = await applyEdits({ ...sourceContext(dir), strict: true,
+        const result = await applyEdits({ ...sourceContext(dir), strict: true, lineage: canvasLineage, spellings: canvasSpellings,
           commit: async (plan) => { files = plan; },
         }, edits);
         return { files, result };
@@ -1126,6 +1148,23 @@ export async function writeProject(dir: string, edits: SourceEdit[], operationId
     return { skipped: edits.map(editLabel), error: error instanceof Error ? error.message : String(error) };
   } finally {
     finish();
+  }
+}
+
+/**
+ * What `writeProject` would make of the project, and what the project would
+ * compile to then, without writing anything (see `planWrite`): the canvas's
+ * dry run before a write it holds against what it shows.
+ */
+export async function planProjectWrite(dir: string, edits: SourceEdit[]): Promise<WritePlan> {
+  try {
+    return await withProjectLock(dir, async () => {
+      const entry = await findEntry(dir);
+      if (!entry) return { result: { skipped: edits.map(editLabel), error: noEntryError() } };
+      return planWrite({ ...sourceContext(dir), lineage: canvasLineage, spellings: canvasSpellings }, edits, (texts) => bundleProject(dir, entry, texts));
+    });
+  } catch (error) {
+    return { result: { skipped: edits.map(editLabel), error: error instanceof Error ? error.message : String(error) } };
   }
 }
 

@@ -10,7 +10,7 @@
  * where the commands live.
  */
 
-import { Active, Background, Chars, colorToHex, Computed, DEFAULT_BACKGROUND, FrameRate, framesToSeconds, getActiveEntity, getEntityChildren, getEntityTree, getIntrinsicPaint, getParentEntity, getTimelineOrigin, isText, Loop, PaintType, Selected, Sequential, setActive, Size, Source, Stage } from '@diffusionstudio/runtime';
+import { Active, Background, Chars, colorToHex, Computed, DEFAULT_BACKGROUND, FrameRate, framesToSeconds, getActiveEntity, getEntityChildren, getEntityTree, getIntrinsicPaint, getParentEntity, getTimelineOrigin, isText, Loop, Mapped, PaintType, Selected, Sequential, setActive, Size, Source, Stage } from '@diffusionstudio/runtime';
 import { isPropValue, SOURCE_ATTR } from '@diffusionstudio/jsx';
 import { createRoot } from 'solid-js';
 
@@ -25,7 +25,7 @@ import { VIEW_PROPS } from './view-props';
 import type { SceneNode } from '@diffusionstudio/runtime';
 import type { InspectValue, PropValue } from '@diffusionstudio/jsx';
 import type { Entity, World } from 'koota';
-import type { AuthoredTree, ProjectDocument, RuntimeDocument } from '@diffusionstudio/reconciler';
+import type { AuthoredElement, AuthoredTree, ProjectDocument, RuntimeDocument } from '@diffusionstudio/reconciler';
 
 /**
  * A property the editor changed, in the vocabulary of the JSX rather than of
@@ -135,12 +135,14 @@ export interface RemoveEdit {
 
 /**
  * One iteration of a loop as the canvas rendered it: for every element of the
- * loop body, by source, the props it came out with and (for a text) its
- * content, plus — for every iteration but the first, which keeps the body's
- * own names — the pending source its entity has been re-stamped with, so the
- * write can answer with the real one (see `isPendingSource`).
+ * loop body, by source, the props it came out with (and the names of those
+ * that will not travel, `unsent`: an attribute neither names came out
+ * undefined) and (for a text) its content, plus — for every iteration but the
+ * first, which keeps the body's own names — the pending source its entity has
+ * been re-stamped with, so the write can answer with the real one (see
+ * `isPendingSource`).
  */
-export type LoopIteration = Record<string, { props: Record<string, PropValue>; text?: string; pending?: string }>;
+export type LoopIteration = Record<string, { props: Record<string, PropValue>; unsent?: string[]; text?: string; pending?: string }>;
 
 /**
  * A `<For>`/`<Index>` the editor needs written out as its iterations, so that
@@ -148,13 +150,44 @@ export type LoopIteration = Record<string, { props: Record<string, PropValue>; t
  * the loop's body (the writer finds the loop from it) and `iterations` what
  * each rendering of that body came to. Reported before the edit that needed
  * it; the entities are already re-stamped when it is. `loop` is the stamp
- * they carried (see `Loop`), for `unsettle` to give back if the write declines.
+ * they carried (see `Loop`): the write holds the file against it, and
+ * `unsettle` gives it back if the write declines.
  */
 export interface UnrollEdit {
 	kind: 'unroll';
 	source: string;
 	loop: string;
 	iterations: LoopIteration[];
+	/**
+	 * Set when the loop is a `.map` the person asked to have spelled out (see
+	 * `./spell-out`): its entities carried `Mapped` rather than `Loop`, which is
+	 * what `unsettle` gives them back. The writer does not need it: it finds
+	 * the loop from the element.
+	 */
+	mapped?: boolean;
+	/**
+	 * Set when the loop is a `<For>` in the callback of a `.map` the canvas saw
+	 * render one item (see `settle`): the loop the file has is this rendering's
+	 * alone, and the writer spells it out where it is.
+	 */
+	once?: boolean;
+}
+
+/**
+ * A `.map` the person had spelled out (see `unrollList`), put back by an undo:
+ * in the file the copies give way to the list they were written from, and on
+ * the canvas their entities are its items again. `source` and `loop` are the
+ * unroll's: the first item's element, which kept the list's name, and the
+ * stamp the items carried, which they carry again. `items` are each item's
+ * elements, its root first, by the source they share as the list's and the
+ * one each had of its own until now: the roots' are the copies the list takes
+ * the place of in the file.
+ */
+export interface RerollEdit {
+	kind: 'reroll';
+	source: string;
+	loop: string;
+	items: { list: string; own: string }[][];
 }
 
 /**
@@ -171,7 +204,7 @@ export interface VariableEdit {
 	previous: InspectValue;
 }
 
-export type EntityEdit = PropEdit | TextEdit | InsertEdit | MoveEdit | RemoveEdit | UnrollEdit | VariableEdit;
+export type EntityEdit = PropEdit | TextEdit | InsertEdit | MoveEdit | RemoveEdit | UnrollEdit | RerollEdit | VariableEdit;
 
 /**
  * Sources of elements the editor created that no write has named yet. Shaped
@@ -183,7 +216,7 @@ let pendingCounter = 0;
 
 export const isPendingSource = (source: string): boolean => source.startsWith(PENDING_PREFIX);
 
-const nextPendingSource = (): string => `${PENDING_PREFIX}${++pendingCounter}`;
+export const nextPendingSource = (): string => `${PENDING_PREFIX}${++pendingCounter}`;
 
 /** Whether an entity was rendered by a loop the source has not been asked to unroll yet. */
 export const isLooped = (entity: Entity): boolean => entity.isAlive() && entity.has(Loop);
@@ -213,6 +246,18 @@ function wireProps(props: Record<string, unknown>): Record<string, PropValue> {
 		if (wire !== undefined) wired[name] = wire;
 	}
 	return wired;
+}
+
+/**
+ * What one element of a loop's iteration rendered, as an unroll carries it.
+ * What `wireProps` drops is named apart, so the writer can tell a prop that
+ * came out undefined (it is not among an element's props at all: an optional
+ * field) from one that will not travel.
+ */
+export function iterationRecord(element: AuthoredElement): LoopIteration[string] {
+	const props = wireProps(element.props);
+	const unsent = Object.keys(element.props).filter((name) => !(name in props));
+	return { props, unsent, ...(element.text === undefined ? {} : { text: element.text }) };
 }
 
 /**
@@ -287,9 +332,12 @@ export class DocumentEditor {
 	private readonly world: World;
 	private readonly sinks = new Set<(edit: EntityEdit, external: boolean) => void>();
 	private readonly renames = new Set<(ids: Record<string, string>) => void>();
-	private readonly refusals = new Set<(reason: Refusal) => void>();
+	private readonly refusals = new Set<(reason: Refusal, entities: Entity[]) => void>();
 	private clipboard: Clipboard = { trees: [] };
 	private external = false;
+	// The loops whose unroll a write declined, by the stamp they carry, for the
+	// mount that rendered them (see `unsettle`).
+	private readonly declined = new WeakMap<RuntimeDocument, Set<string>>();
 
 	public constructor(world: World) {
 		this.world = world;
@@ -355,10 +403,11 @@ export class DocumentEditor {
 	}
 
 	/**
-	 * Listens for the edits the editor will not make (see `refuses`). Returns an
-	 * unsubscribe.
+	 * Listens for the edits the editor will not make (see `refuses`): why, and
+	 * the entities that are why, so whoever says so can offer a way out for
+	 * them. Returns an unsubscribe.
 	 */
-	public onRefuse(listener: (reason: Refusal) => void): () => void {
+	public onRefuse(listener: (reason: Refusal, entities: Entity[]) => void): () => void {
 		this.refusals.add(listener);
 		return () => {
 			this.refusals.delete(listener);
@@ -374,8 +423,51 @@ export class DocumentEditor {
 	public blocked(entity: Entity, ignoring?: Refusal): Refusal | null {
 		if (this.external) return null;
 		if (ignoring !== 'locked' && isLocked(entity)) return 'locked';
-		if (ignoring !== 'generated' && isGenerated(this.world, entity)) return 'generated';
+		if (ignoring !== 'generated' && (isGenerated(this.world, entity) || this.unspellable(entity))) return 'generated';
 		return null;
+	}
+
+	/**
+	 * Whether `entity` is an iteration of a loop the canvas cannot spell out
+	 * (see `settle`), or one a write has declined to spell out since this mount
+	 * (see `unsettle`). It is every iteration's element, like a generated one,
+	 * and an edit to it could only reach the file as a write into the loop,
+	 * which the file refuses: the save would fail, and fail again at every try.
+	 */
+	private unspellable(entity: Entity): boolean {
+		if (!isLooped(entity)) return false;
+		return this.wasDeclined(entity.get(Loop)!.value) || this.gather(entity) === undefined;
+	}
+
+	/**
+	 * Whether the `.map` stamped `stamp` rendered one item: of the elements
+	 * carrying the stamp, one has none of them around it. Its items share the
+	 * stamp wherever they are, so this counts them in every place the list is
+	 * rendered.
+	 */
+	private rendersOnce(stamp: string): boolean {
+		let items = 0;
+		for (const entity of this.world.query(Mapped)) {
+			if (entity.get(Mapped)!.value !== stamp || getParentEntity(entity)?.get(Mapped)?.value === stamp) continue;
+			if (++items > 1) return false;
+		}
+		return items === 1;
+	}
+
+	/** Whether a write has declined to spell out the loop or `.map` stamped `stamp` since this mount (see `unsettle`). */
+	public wasDeclined(stamp: string): boolean {
+		return this.declined.get(this.document)?.has(stamp) === true;
+	}
+
+	/**
+	 * Whether "in front of `anchor`" is a place the file cannot be told of,
+	 * saying why the way `refuses` does: in front of an element the file has
+	 * once for every rendering (see `blocked`) is in front of all of them, and
+	 * the write would fail at every try. A lock on the anchor is left out: the
+	 * file can name a locked element, so that place is one it can be told of.
+	 */
+	private unplaceable(anchor: Entity | undefined): boolean {
+		return anchor !== undefined && this.refuses(anchor, 'locked');
 	}
 
 	/**
@@ -387,18 +479,14 @@ export class DocumentEditor {
 	 * editor makes no edit to either and the file keeps what it says.
 	 */
 	public refuses(entities: Entity | Entity[], ignoring?: Refusal): boolean {
-		let reason: Refusal | null = null;
-		for (const entity of Array.isArray(entities) ? entities : [entities]) {
-			const why = this.blocked(entity, ignoring);
-			if (why === 'locked') {
-				reason = why;
-				break;
-			}
-			reason ??= why;
-		}
+		const all = Array.isArray(entities) ? entities : [entities];
+		const reasons = all.map((entity) => this.blocked(entity, ignoring));
+		const reason = reasons.includes('locked') ? 'locked' : reasons.find((why) => why !== null) ?? null;
+		if (!reason) return false;
 
-		if (reason) for (const listener of [...this.refusals]) listener(reason);
-		return reason !== null;
+		const refused = all.filter((_, index) => reasons[index] === reason);
+		for (const listener of [...this.refusals]) listener(reason, refused);
+		return true;
 	}
 
 	private emit(edit: EntityEdit): void {
@@ -584,12 +672,43 @@ export class DocumentEditor {
 	 *
 	 * Left alone, with nothing reported, when the loop is not one the canvas
 	 * can spell out: an iteration that rendered something different from the
-	 * others, a loop within a loop, an element with no source. The writer
-	 * refuses to write into a loop, so such an edit is reported as skipped
-	 * rather than reaching every iteration.
+	 * others, a loop within a loop, an element with no source. An edit to such
+	 * a loop never gets this far: it is refused like an edit to a generated
+	 * element (see `blocked`).
 	 */
 	private settle(entity: Entity): void {
 		if (!isLooped(entity)) return;
+		const gathered = this.gather(entity);
+		if (!gathered) return;
+		const { source, loop, roots, stride, iterations, once } = gathered;
+
+		// Every iteration but the first is named for its own copy from here on.
+		for (let index = 1; index < iterations.length; index++) {
+			const iteration = iterations[index]!;
+			for (const root of roots.slice(index * stride, (index + 1) * stride)) {
+				for (const member of getEntityTree(this.world, root)) {
+					const record = authoredElement(member) ? iteration[member.get(Source)!.value] : undefined;
+					if (!record) continue;
+					record.pending = nextPendingSource();
+					member.set(Source, { value: record.pending });
+				}
+			}
+		}
+		for (const root of roots) {
+			for (const member of getEntityTree(this.world, root)) member.remove(Loop);
+		}
+
+		this.emit({ kind: 'unroll', source, loop, iterations, ...(once ? { once } : {}) });
+	}
+
+	/**
+	 * What `settle` reads off the canvas for the loop `entity` is an iteration
+	 * of, touching nothing: the source of the body's first element, the loop's
+	 * stamp, its top-level entities in order, how many of them one iteration
+	 * renders, and what each iteration rendered, element by element. Undefined
+	 * when the loop is not one the canvas can spell out.
+	 */
+	private gather(entity: Entity): { source: string; loop: string; roots: Entity[]; stride: number; iterations: LoopIteration[]; once: boolean } | undefined {
 		const loop = entity.get(Loop)!.value;
 		const stamped = (candidate: Entity | null): boolean => candidate !== null && candidate.get(Loop)?.value === loop;
 
@@ -597,23 +716,28 @@ export class DocumentEditor {
 		let top = entity;
 		while (stamped(getParentEntity(top))) top = getParentEntity(top)!;
 		const container = getParentEntity(top);
-		if (container === null || isLooped(container)) return;
+		if (container === null || isLooped(container)) return undefined;
+
+		// A loop in the callback of a `.map` is rendered once per item of that
+		// list, and the file has it once for all of them: this rendering is the
+		// file's only when the list rendered one item. The elements the loop
+		// renders carry the list's stamp then, as the one it renders into does;
+		// another stamp is a list of the loop's own, or one it was handed.
+		const mapped = container.get(Mapped)?.value;
+		if (mapped !== undefined && !this.rendersOnce(mapped)) return undefined;
 
 		const roots = getEntityChildren(this.world, container).filter(stamped);
-		const first = roots[0]?.get(Source)?.value;
-		if (!first) return;
+		const source = roots[0]?.get(Source)?.value;
+		if (!source) return undefined;
 
 		// The body's top-level sources repeat once per iteration.
-		const width = roots.findIndex((root, index) => index > 0 && root.get(Source)?.value === first);
+		const width = roots.findIndex((root, index) => index > 0 && root.get(Source)?.value === source);
 		const stride = width === -1 ? roots.length : width;
-		if (roots.length % stride !== 0) return;
+		if (roots.length % stride !== 0) return undefined;
 		const count = roots.length / stride;
-		if (!roots.every((root, index) => root.get(Source)?.value === roots[index % stride]!.get(Source)?.value)) return;
+		if (!roots.every((root, index) => root.get(Source)?.value === roots[index % stride]!.get(Source)?.value)) return undefined;
 
-		// What each iteration rendered, element by element, and the entities
-		// to re-stamp once it is all known to be spellable.
 		const iterations: LoopIteration[] = [];
-		const restamp: [Entity, string][] = [];
 		for (let index = 0; index < count; index++) {
 			const iteration: LoopIteration = {};
 			for (const root of roots.slice(index * stride, (index + 1) * stride)) {
@@ -622,33 +746,35 @@ export class DocumentEditor {
 					// sub-entities are derived from that, not written.
 					const authored = authoredElement(member);
 					if (!authored) continue;
-					const source = member.get(Source)?.value;
+					const memberSource = member.get(Source)?.value;
 					// A loop within the loop, or an element the file does not
 					// know, or one the body renders twice: not spellable.
-					if (!source || !stamped(member) || source in iteration) return;
-					const pending = index > 0 ? nextPendingSource() : undefined;
-					iteration[source] = { props: wireProps(authored.props), ...(authored.text === undefined ? {} : { text: authored.text }), ...(pending ? { pending } : {}) };
-					if (pending) restamp.push([member, pending]);
+					if (!memberSource || !stamped(member) || memberSource in iteration) return undefined;
+					if (member.get(Mapped)?.value !== mapped) return undefined;
+					iteration[memberSource] = iterationRecord(authored);
 				}
 			}
 			iterations.push(iteration);
 		}
-
-		for (const [member, pending] of restamp) member.set(Source, { value: pending });
-		for (const root of roots) {
-			for (const member of getEntityTree(this.world, root)) member.remove(Loop);
-		}
-
-		this.emit({ kind: 'unroll', source: first, loop, iterations });
+		return { source, loop, roots, stride, iterations, once: mapped !== undefined };
 	}
 
 	/**
 	 * Takes back an unroll the write declined: the entities go back to the
 	 * sources they had and to being the loop's, so that pointing at them stays
-	 * on the canvas and the next edit asks again. Nothing is destroyed — the
-	 * loop still renders them, it just cannot be written to.
+	 * on the canvas. Nothing is destroyed — the loop still renders them, it just
+	 * cannot be written to. Until the file is mounted again, an edit to them is
+	 * refused like one to a generated element, rather than asking again: the
+	 * rest of a drag that was under way would ask, and be declined, at every
+	 * pause in it. A new mount is a new compile, whose stamps say whether the
+	 * loop can be spelled out now.
 	 */
 	public unsettle(edit: UnrollEdit): void {
+		const document = this.document;
+		let declined = this.declined.get(document);
+		if (!declined) this.declined.set(document, (declined = new Set()));
+		declined.add(edit.loop);
+
 		const originals = new Map<string, string>();
 		const members = new Set<string>();
 		for (const iteration of edit.iterations) {
@@ -658,15 +784,58 @@ export class DocumentEditor {
 			}
 		}
 
+		const stamp = edit.mapped ? Mapped : Loop;
 		for (const entity of this.world.query(Source)) {
 			const current = entity.get(Source)!.value;
 			const original = originals.get(current);
 			if (original) entity.set(Source, { value: original });
 			if (original || members.has(current)) {
-				entity.add(Loop);
-				entity.set(Loop, { value: edit.loop });
+				entity.add(stamp);
+				entity.set(stamp, { value: edit.loop });
 			}
 		}
+	}
+
+	/**
+	 * Has a `.map` written out as one element per item, the way `settle` has a
+	 * loop written out, once the person asked for it and a dry run showed the
+	 * file would then render what the canvas shows (see `./spell-out`).
+	 * `members` are each iteration's entities, the ones `edit.iterations` has a
+	 * record for: every iteration but the first is named for its own copy from
+	 * here on, and none is one of the list's any more, so an edit to one of
+	 * them is an edit to it alone. If the write declines after all, `unsettle`
+	 * puts everything back.
+	 */
+	public unrollList(edit: UnrollEdit, members: Entity[][]): void {
+		for (const [index, iteration] of edit.iterations.entries()) {
+			for (const member of members[index] ?? []) {
+				const pending = iteration[member.get(Source)?.value ?? '']?.pending;
+				if (pending) member.set(Source, { value: pending });
+				member.remove(Mapped);
+			}
+		}
+		this.emit(edit);
+	}
+
+	/**
+	 * Puts a list `unrollList` spelled out back, the way an undo of that takes
+	 * it back (see `./history`): `members` are the entities of `edit.items`,
+	 * item by item, and each is given back the source it shares with the other
+	 * items and the list's stamp, so it is one of the list's again and refused a
+	 * hand edit as before; the file is told to have the list back. If it would
+	 * not, the page puts up what the file says (see the edit writer).
+	 */
+	public rerollList(edit: RerollEdit, members: Entity[][]): void {
+		for (const [index, item] of edit.items.entries()) {
+			for (const [at, { list }] of item.entries()) {
+				const entity = members[index]?.[at];
+				if (!entity) continue;
+				entity.set(Source, { value: list });
+				entity.add(Mapped);
+				entity.set(Mapped, { value: edit.loop });
+			}
+		}
+		this.emit(edit);
 	}
 
 	/**
@@ -686,7 +855,7 @@ export class DocumentEditor {
 	 * written under.
 	 */
 	public insertElement(parent: Entity, element: () => unknown, anchor?: Entity): Entity[] {
-		if (!parent.get(Source)?.value || this.refuses(parent)) return [];
+		if (!parent.get(Source)?.value || this.refuses(parent) || this.unplaceable(anchor)) return [];
 		// A child of one iteration's element, not of every iteration's.
 		this.settle(parent);
 		if (anchor) this.settle(anchor);
@@ -1013,7 +1182,7 @@ export class DocumentEditor {
 	 * way would have put it (ordering included).
 	 */
 	public reparent(entity: Entity, parent: Entity, anchor?: Entity): boolean {
-		if (!entity.get(Source)?.value || !parent.get(Source)?.value || this.refuses([entity, parent])) return false;
+		if (!entity.get(Source)?.value || !parent.get(Source)?.value || this.refuses([entity, parent]) || this.unplaceable(anchor)) return false;
 		// Appending where it already is, last, is the one move that changes
 		// nothing. Appending from anywhere else in the same parent is a real
 		// move — it is how a node is sent to the end of its siblings.

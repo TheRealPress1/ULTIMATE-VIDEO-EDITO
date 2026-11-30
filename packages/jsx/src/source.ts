@@ -35,13 +35,17 @@ export const SOURCE_ATTR = "__source";
 
 /**
  * Attribute the compile step stamps onto every composition element that sits
- * in the body of a `<For>` or `<Index>`, carrying the source of that loop
- * (`<file>:<position of the loop element>`). Every iteration renders the same
- * element, so its entities share one `SOURCE_ATTR` and cannot be written to
- * one at a time; the loop stamp is what lets the editor tell that, gather the
- * loop's entities, and have the source unrolled into one element per
- * iteration before it writes. Only the nearest loop is named: an element in a
- * loop within a loop is that inner loop's business.
+ * in the body of a `<For>` or `<Index>`, carrying the source of that loop and
+ * a digest of the file it was compiled from
+ * (`<file>:<position of the loop element>#<digest>`).
+ * Every iteration renders the same element, so its entities share one
+ * `SOURCE_ATTR` and cannot be written to one at a time; the loop stamp is what
+ * lets the editor tell that, gather the loop's entities, and have the source
+ * unrolled into one element per iteration before it writes — and the digest is
+ * what lets the writer see that the file is no longer the one the editor
+ * rendered. To everything but the compile and the writer it is a name and
+ * nothing else. Only the nearest loop is named: an element in a loop within a
+ * loop is that inner loop's business.
  */
 export const LOOP_ATTR = "__loop";
 
@@ -49,6 +53,44 @@ export const LOOP_ATTR = "__loop";
 export const LOOP_TAGS: readonly string[] = ["For", "Index"];
 
 export const isLoopTag = (tag: string): boolean => LOOP_TAGS.includes(tag);
+
+/**
+ * Attribute the compile step stamps onto every composition element written in
+ * the callback of a `.map` (`{shots.map((shot) => <video … />)}`). Like a
+ * loop's, its entities share one `SOURCE_ATTR`; unlike a loop's, the editor
+ * never writes such a list out on its own: an edit to one of them is refused,
+ * as to any element the project renders more than once, until the person asks
+ * for the list to be spelled out element by element. The stamp is what that
+ * request needs, or why it cannot be made: either a loop stamp
+ * (`<file>:<position of the body's first element>#<digest>`, see LOOP_ATTR),
+ * when the compile found the list one the file can be asked to spell out, or
+ * `<file>:<position>!<decline>` (see `MapDecline`) when it did not. Only the
+ * nearest `.map` is named.
+ */
+export const MAP_ATTR = "__map";
+
+/**
+ * Why the compile found a `.map` the file cannot be asked to spell out: its
+ * items are computed by code rather than written as JSX (`callback`), are
+ * partly built by a component or hold HTML (`component`), hold elements or
+ * text that depend on the item (`conditional`), are each several elements
+ * side by side (`fragment`), sit in or hold another list (`nested`), or the
+ * list is not written where it is shown (`placement`: built into a variable,
+ * behind a condition).
+ */
+export type MapDecline = "callback" | "component" | "conditional" | "fragment" | "nested" | "placement";
+
+const MAP_DECLINES: ReadonlySet<string> = new Set<MapDecline>(["callback", "component", "conditional", "fragment", "nested", "placement"]);
+
+/** The stamp of a `.map` the file cannot be asked to spell out (see `MAP_ATTR`). */
+export const formatDeclinedMap = (file: string, position: number, decline: MapDecline): string =>
+  `${formatSource(file, position)}!${decline}`;
+
+/** Why a `.map` stamp says its list cannot be spelled out, or undefined for one that says it can. */
+export function mapDecline(stamp: string): MapDecline | undefined {
+  const decline = /:\d+!([a-z]+)$/.exec(stamp)?.[1];
+  return decline !== undefined && MAP_DECLINES.has(decline) ? (decline as MapDecline) : undefined;
+}
 
 /**
  * What a prop can be worth in a source file: JSON, essentially. It is the

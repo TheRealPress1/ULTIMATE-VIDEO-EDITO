@@ -45,6 +45,20 @@ describe("applyEdits", () => {
     expect(text).toContain(`const X = 100;`);
   });
 
+  it("writes numbers to the microsecond the runtime keeps time at, and short ones as they were", async () => {
+    await writeFile(join(dir, FILE), `export default () => <video id="clip" src="a.mp4" />;\n`);
+
+    const result = await applyEdits({ dir }, [
+      // A frame at 30 fps is 1/30 s: two decimals put 371 frames at 12.37 s, which is frame 371.1.
+      { kind: "set", source: `${FILE}:clip`, props: { start: 371 / 30, sourceIn: 12.367, sourceOut: 20.004, end: 20, volume: 12.37, x: -1e-7, keyframes: [0.1 + 0.2, 1 / 3] } },
+    ]);
+
+    expect(result.skipped).toEqual([]);
+    expect(await readFile(join(dir, FILE), "utf8")).toContain(
+      `<video id="clip" src="a.mp4" start={12.366667} sourceIn={12.367} sourceOut={20.004} end={20} volume={12.37} x={0} keyframes={[0.3, 0.333333]} />`,
+    );
+  });
+
   it("keeps a text's paint when what it says changes", async () => {
     await writeFile(join(dir, FILE), `export default () => <scene id="s"></scene>;\n`);
 
