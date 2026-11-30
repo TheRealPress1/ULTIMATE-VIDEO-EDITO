@@ -4,8 +4,10 @@
 
 import { DEFAULT_FRAME_RATE } from '@diffusionstudio/runtime/frame-rate';
 import { formatFrameTimecode, timecodeBase, timecodeNumber } from '@diffusionstudio/runtime/timecode';
+import { StorageItem } from '@/lib/store';
 
 import type { Rational } from '@diffusionstudio/runtime/frame-rate';
+import type { Store } from '@/lib/store';
 
 export type TimeFormat = 'standard' | 'timecode' | 'frames';
 
@@ -14,6 +16,36 @@ export const TIME_FORMAT_OPTIONS: { value: TimeFormat; label: string; example: s
   { value: 'timecode', label: 'Timecode', example: 'HH:MM:SS:FF' },
   { value: 'frames', label: 'Frames', example: '30f' },
 ];
+
+/** Where the timeline clock's format is kept: written only when the user picks one. */
+export const TIME_FORMAT_KEY = 'timeline.clockFormat';
+
+/**
+ * Where it was kept before. Read through `store.define`, which stores the
+ * default the first time it reads nothing, so every timeline ever opened left
+ * 'standard' there whether or not anyone picked it.
+ */
+export const LEGACY_TIME_FORMAT_KEY = 'timeline.timeFormat';
+
+const isTimeFormat = (value: unknown): value is TimeFormat => TIME_FORMAT_OPTIONS.some((option) => option.value === value);
+
+/**
+ * The format the timeline's clock reads in: the one the user picked, else
+ * timecode, the format of the program monitor beside it, so the two say the
+ * same thing in the same way, as Premiere's one timecode does. Of the old
+ * setting only a timecode or a frame count says someone picked it; its
+ * 'standard' is the old default, which goes the way the default went.
+ */
+export function initialTimeFormat(picked: unknown, legacy: unknown): TimeFormat {
+  if (isTimeFormat(picked)) return picked;
+  if (isTimeFormat(legacy) && legacy !== 'standard') return legacy;
+  return 'timecode';
+}
+
+/** The clock's format as `store` keeps it: what it starts at, and stored where only a pick writes. */
+export function timeFormatSetting(store: Store): StorageItem<TimeFormat> {
+  return new StorageItem(store, TIME_FORMAT_KEY, initialTimeFormat(store.get(TIME_FORMAT_KEY), store.get(LEGACY_TIME_FORMAT_KEY)));
+}
 
 function pad(value: number) {
   return Math.floor(value).toString().padStart(2, '0');

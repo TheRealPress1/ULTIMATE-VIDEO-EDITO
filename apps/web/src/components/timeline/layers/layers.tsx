@@ -46,7 +46,7 @@ import { Layer } from './layer';
 import { TrackToggle } from './track-toggle';
 import { LayerContextProvider } from './context';
 import { DropIndicator } from './drop-indicator';
-import { formatFrames, TIME_FORMAT_OPTIONS, type TimeFormat } from '../time-format';
+import { formatFrames, TIME_FORMAT_OPTIONS, timeFormatSetting, type TimeFormat } from '../time-format';
 
 import type { TimelineNode } from '@diffusionstudio/runtime';
 import type { Entity } from 'koota';
@@ -75,9 +75,7 @@ export function Layers() {
   const snapping = useTrait(world, Snapping);
   const now = useDerived(() => scene()?.get(Computed)?.localTime ?? 0);
 
-  const [timeFormat, setTimeFormat] = createStoredSignal(
-    store.define<TimeFormat>('timeline.timeFormat', 'standard'),
-  );
+  const [timeFormat, setTimeFormat] = createStoredSignal(timeFormatSetting(store));
 
   const clock = createMemo(() => formatFrames(now(), frameRate() ?? DEFAULT_FRAME_RATE, timeFormat()));
 
