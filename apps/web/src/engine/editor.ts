@@ -10,7 +10,7 @@
  * where the commands live.
  */
 
-import { Active, Background, Chars, colorToHex, Computed, DEFAULT_BACKGROUND, FrameRate, framesToSeconds, getActiveEntity, getEntityChildren, getEntityTree, getIntrinsicPaint, getParentEntity, getTimelineOrigin, isText, Loop, PaintType, Selected, Sequential, setActive, Size, Source, Stage } from '@diffusionstudio/runtime';
+import { Active, Background, Chars, colorToHex, Computed, DEFAULT_BACKGROUND, FrameRate, framesToSeconds, getActiveEntity, getEntityChildren, getEntityTree, getIntrinsicPaint, getParentEntity, getTimelineOrigin, isText, Loop, Mapped, PaintType, Selected, Sequential, setActive, Size, Source, Stage } from '@diffusionstudio/runtime';
 import { isPropValue, SOURCE_ATTR } from '@diffusionstudio/jsx';
 import { createRoot } from 'solid-js';
 
@@ -156,6 +156,13 @@ export interface UnrollEdit {
 	source: string;
 	loop: string;
 	iterations: LoopIteration[];
+	/**
+	 * Set when the loop is a `.map` the person asked to have spelled out (see
+	 * `./spell-out`): its entities carried `Mapped` rather than `Loop`, which is
+	 * what `unsettle` gives them back. The writer does not need it: it finds
+	 * the loop from the element.
+	 */
+	mapped?: boolean;
 }
 
 /**
@@ -184,7 +191,7 @@ let pendingCounter = 0;
 
 export const isPendingSource = (source: string): boolean => source.startsWith(PENDING_PREFIX);
 
-const nextPendingSource = (): string => `${PENDING_PREFIX}${++pendingCounter}`;
+export const nextPendingSource = (): string => `${PENDING_PREFIX}${++pendingCounter}`;
 
 /** Whether an entity was rendered by a loop the source has not been asked to unroll yet. */
 export const isLooped = (entity: Entity): boolean => entity.isAlive() && entity.has(Loop);
@@ -207,7 +214,7 @@ function wireValue(value: unknown): PropValue | undefined {
 }
 
 /** `wireValue` over a whole authored element, dropping what will not travel. */
-function wireProps(props: Record<string, unknown>): Record<string, PropValue> {
+export function wireProps(props: Record<string, unknown>): Record<string, PropValue> {
 	const wired: Record<string, PropValue> = {};
 	for (const [name, value] of Object.entries(props)) {
 		const wire = wireValue(value);
@@ -391,7 +398,15 @@ export class DocumentEditor {
 	 */
 	private unspellable(entity: Entity): boolean {
 		if (!isLooped(entity)) return false;
-		return this.declined.get(this.document)?.has(entity.get(Loop)!.value) === true || this.gather(entity) === undefined;
+		// A loop with a `.map` in it, or in one: what one rendering of it holds
+		// is one item's of the other list, which the file has once for all.
+		if (entity.has(Mapped)) return true;
+		return this.wasDeclined(entity.get(Loop)!.value) || this.gather(entity) === undefined;
+	}
+
+	/** Whether a write has declined to spell out the loop or `.map` stamped `stamp` since this mount (see `unsettle`). */
+	public wasDeclined(stamp: string): boolean {
+		return this.declined.get(this.document)?.has(stamp) === true;
 	}
 
 	/**
@@ -714,15 +729,37 @@ export class DocumentEditor {
 			}
 		}
 
+		const stamp = edit.mapped ? Mapped : Loop;
 		for (const entity of this.world.query(Source)) {
 			const current = entity.get(Source)!.value;
 			const original = originals.get(current);
 			if (original) entity.set(Source, { value: original });
 			if (original || members.has(current)) {
-				entity.add(Loop);
-				entity.set(Loop, { value: edit.loop });
+				entity.add(stamp);
+				entity.set(stamp, { value: edit.loop });
 			}
 		}
+	}
+
+	/**
+	 * Has a `.map` written out as one element per item, the way `settle` has a
+	 * loop written out, once the person asked for it and a dry run showed the
+	 * file would then render what the canvas shows (see `./spell-out`).
+	 * `members` are each iteration's entities, the ones `edit.iterations` has a
+	 * record for: every iteration but the first is named for its own copy from
+	 * here on, and none is one of the list's any more, so an edit to one of
+	 * them is an edit to it alone. If the write declines after all, `unsettle`
+	 * puts everything back.
+	 */
+	public unrollList(edit: UnrollEdit, members: Entity[][]): void {
+		for (const [index, iteration] of edit.iterations.entries()) {
+			for (const member of members[index] ?? []) {
+				const pending = iteration[member.get(Source)?.value ?? '']?.pending;
+				if (pending) member.set(Source, { value: pending });
+				member.remove(Mapped);
+			}
+		}
+		this.emit(edit);
 	}
 
 	/**

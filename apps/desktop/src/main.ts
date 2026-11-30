@@ -91,6 +91,7 @@ import {
   writeConfig,
   writeManifest,
   writeProject,
+  planProjectWrite,
 } from "./projects";
 import type { DeepLinkChannel } from "./main-channels";
 import type { LogEntry } from "@diffusionstudio/dapi";
@@ -800,6 +801,7 @@ if (squirrelLaunch) {
     countCanvasEdits(edits.map((edit) => edit.kind));
     return writeProject(dir, edits, operationId);
   });
+  mainBridge.handle(MAIN_CHANNELS.PROJECTS_PLAN_WRITE, ({ dir, edits }) => planProjectWrite(dir, edits));
   mainBridge.handle(MAIN_CHANNELS.PROJECTS_COLLECT_PICK, async ({ dir }) => {
     const options = { title: 'Collect project and media', buttonLabel: 'Collect', defaultPath: join(dirname(dir), `${basename(dir)} Collected`), properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[] };
     const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);

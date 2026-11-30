@@ -11,9 +11,12 @@
 // disagreed, a drag would write to the wrong element; that invariant is why
 // these two modules are read together.
 
-import { COMPOSITION_TAGS, ID_ATTR, INSPECT_TAG, INSPECT_TYPES, LOOP_ATTR, SOURCE_ATTR, formatSource, isCompositionTag, isLoopTag } from "@diffusionstudio/jsx";
+import { COMPOSITION_TAGS, ID_ATTR, INSPECT_TAG, INSPECT_TYPES, LOOP_ATTR, MAP_ATTR, SOURCE_ATTR, formatDeclinedMap, formatSource, isCompositionTag, isLoopTag } from "@diffusionstudio/jsx";
 
 import { fileDigest, formatLoop } from "./loop-stamp";
+import { spellDecline } from "./spell-shape";
+
+import type { BodyShape, LoopShape } from "./spell-shape";
 
 import type { NodePath, PluginObj, types as t } from "@babel/core";
 import type { InspectDeclaration, InspectType } from "@diffusionstudio/jsx";
@@ -357,11 +360,98 @@ const jsxTagName = (element: t.JSXElement): string | undefined => {
   return name.type === "JSXIdentifier" ? name.name : undefined;
 };
 
+type Types = typeof import("@babel/core").types;
+type Callback = t.ArrowFunctionExpression | t.FunctionExpression;
+
+/** `xs.map(...)`, not `xs?.map(...)` or `xs["map"](...)`: the calls `./edit` recognizes too. */
+const isMapCall = (node: t.Node, types: Types): node is t.CallExpression =>
+  types.isCallExpression(node)
+  && types.isMemberExpression(node.callee)
+  && !node.callee.computed
+  && types.isIdentifier(node.callee.property, { name: "map" });
+
+/** The callback of a `.map`, when it is written out in the call. */
+function mapCallback(call: t.CallExpression, types: Types): Callback | undefined {
+  let first: t.Node | undefined = call.arguments[0];
+  while (first && types.isParenthesizedExpression(first)) first = first.expression;
+  return first && (types.isArrowFunctionExpression(first) || types.isFunctionExpression(first)) ? first : undefined;
+}
+
+/** A `<For>`/`<Index>` with a body: what renders its children once per item. */
+const isLoopElement = (node: t.Node, types: Types): boolean =>
+  types.isJSXElement(node) && !node.openingElement.selfClosing && isLoopTag(jsxTagName(node) ?? "");
+
+/**
+ * The nearest `.map` whose callback `path` sits in: the list an element
+ * written there is one item of.
+ */
+function mapAround(path: NodePath, types: Types): NodePath<t.CallExpression> | undefined {
+  const found = path.findParent((parent) => {
+    if (!isMapCall(parent.node, types) || !mapCallback(parent.node, types)) return false;
+    return path.isDescendant(parent.get("arguments.0") as NodePath);
+  });
+  return (found as NodePath<t.CallExpression> | null) ?? undefined;
+}
+
+/** Whether JSX is in `node`, and a list (any `.map`, a `<For>`), as `BodyShape` asks. */
+function holds(node: t.Node, types: Types): { jsx: boolean; loop: boolean } {
+  let jsx = false;
+  let loop = false;
+  types.traverseFast(node, (inner) => {
+    if (types.isJSXElement(inner) || types.isJSXFragment(inner)) jsx = true;
+    if (isMapCall(inner, types) || (types.isJSXElement(inner) && isLoopTag(jsxTagName(inner) ?? ""))) loop = true;
+  });
+  return { jsx, loop };
+}
+
+/** Only whitespace around a line break, which JSX drops: what ts-morph calls trivia. */
+const isBlankText = (text: t.JSXText): boolean => /^\s*$/.test(text.value) && /[\n\r\u2028\u2029]/.test(text.value);
+
+function childShapes(children: t.Node[], types: Types): BodyShape[] {
+  return children.flatMap((child): BodyShape[] => {
+    if (types.isJSXText(child)) return isBlankText(child) ? [] : [{ kind: "text" }];
+    if (types.isJSXExpressionContainer(child)) {
+      return types.isJSXEmptyExpression(child.expression) ? [] : [{ kind: "expression", ...holds(child.expression, types) }];
+    }
+    if (types.isJSXSpreadChild(child)) return [{ kind: "expression", ...holds(child.expression, types) }];
+    return [bodyShape(child, types)];
+  });
+}
+
+/** `node` as `./spell-shape` reads it. */
+function bodyShape(node: t.Node, types: Types): BodyShape {
+  if (types.isJSXElement(node)) {
+    const name = node.openingElement.name;
+    return { kind: "element", tag: name.type === "JSXIdentifier" ? name.name : "", children: childShapes(node.children, types) };
+  }
+  if (types.isJSXFragment(node)) return { kind: "fragment", children: childShapes(node.children, types) };
+  return { kind: "expression", ...holds(node, types) };
+}
+
+/** A `.map` as `./spell-shape` reads it; `./edit` reads the same call the same way with ts-morph. */
+function mapShape(call: NodePath<t.CallExpression>, types: Types): LoopShape {
+  const holder = call.parentPath;
+  const placed = holder?.isJSXExpressionContainer() === true
+    && (holder.parentPath?.isJSXElement() === true || holder.parentPath?.isJSXFragment() === true);
+  const nested = call.findParent((parent) => isLoopElement(parent.node, types)) !== null || mapAround(call, types) !== undefined;
+
+  const callback = mapCallback(call.node, types);
+  let returned: t.Node | undefined = callback?.body;
+  if (returned && types.isBlockStatement(returned)) {
+    const [statement, ...rest] = returned.body;
+    returned = !rest.length && types.isReturnStatement(statement) && statement.argument ? statement.argument : undefined;
+    if (!returned) return { kind: "map", placed, nested, returns: "statements" };
+  }
+  while (returned && types.isParenthesizedExpression(returned)) returned = returned.expression;
+  return { kind: "map", placed, nested, returns: returned && bodyShape(returned, types) };
+}
+
 /**
  * Stamps every composition element with the location of its JSX source, so
  * entities on the canvas can be traced back to the code that produced them.
  * An element in the body of a `<For>`/`<Index>` is also stamped with the
- * location of that loop (see LOOP_ATTR).
+ * location of that loop (see LOOP_ATTR), and one in the callback of a `.map`
+ * with that list's, or with why it cannot be spelled out (see MAP_ATTR).
  */
 export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): PluginObj {
   return {
@@ -387,11 +477,26 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
           digest ??= fileDigest(state.file.code);
           return formatLoop(file, position, digest);
         };
+        // A `.map` is no element, so it goes by the position of the first
+        // element its callback renders: the first one visited there.
+        const maps = new WeakMap<t.Node, string>();
+        const mapStamp = (call: NodePath<t.CallExpression>, position: number): string => {
+          const known = maps.get(call.node);
+          if (known !== undefined) return known;
+          const decline = spellDecline(mapShape(call, types));
+          const stamp = decline
+            ? formatDeclinedMap(file, position, decline)
+            : formatLoop(file, position, (digest ??= fileDigest(state.file.code)));
+          maps.set(call.node, stamp);
+          return stamp;
+        };
 
         program.traverse({
           JSXElement(path) {
             const position = index++;
             positions.set(path.node, position);
+            const map = mapAround(path, types);
+            const mapSource = map ? mapStamp(map, position) : undefined;
 
             const opening = path.node.openingElement;
             const name = opening.name;
@@ -437,6 +542,15 @@ export function sourcePlugin({ types }: BabelApi, { file }: { file: string }): P
                 types.jsxAttribute(
                   types.jsxIdentifier(LOOP_ATTR),
                   types.stringLiteral(loopSource),
+                ),
+              );
+            }
+
+            if (mapSource !== undefined) {
+              opening.attributes.push(
+                types.jsxAttribute(
+                  types.jsxIdentifier(MAP_ATTR),
+                  types.stringLiteral(mapSource),
                 ),
               );
             }

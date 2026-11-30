@@ -83,6 +83,14 @@ export const Source = trait({ value: '' });
 // serialized, for the same reason Source is not.
 export const Loop = trait({ value: '' });
 
+// On entities a `.map`'s callback produced: that list's stamp (see MAP_ATTR in
+// @diffusionstudio/jsx). They share one Source too, but the editor refuses
+// edits to them rather than writing the list out by itself; this is what it
+// spells the list out from when the person asks, or why it cannot. Set by the
+// host while a project renders; not serialized, for the same reason Source is
+// not.
+export const Mapped = trait({ value: '' });
+
 export const AssetId = trait({ value: '' });
 
 // A `src` the document could not bind synchronously. The document only

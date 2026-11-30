@@ -28,7 +28,7 @@
 
 import { isPropValue } from '@diffusionstudio/jsx';
 import { authoredElement, recordProject, renderAuthored } from '@diffusionstudio/reconciler';
-import { Background, bubbleTimeRangeUp, colorToHex, DEFAULT_BACKGROUND, getEntityChildren, getParentEntity, Loop, parseColor, recomputeEntityTimeRange, Root, Source } from '@diffusionstudio/runtime';
+import { Background, bubbleTimeRangeUp, colorToHex, DEFAULT_BACKGROUND, getEntityChildren, getParentEntity, Loop, Mapped, parseColor, recomputeEntityTimeRange, Root, Source } from '@diffusionstudio/runtime';
 
 import { getDocumentEditor, isPendingSource } from './editor';
 import { getEditHistory, VIEW_PROPS } from './history';
@@ -51,6 +51,8 @@ interface Tree {
 	children: Tree[];
 	/** The entity it was read from; only on what was read off the stage. */
 	entity?: Entity;
+	/** The `.map` stamp it carries (see `Mapped`): not compared, but the stage takes the file's. */
+	map?: string;
 }
 
 /** The whole composition: the stage's background and the scenes on it. */
@@ -129,6 +131,7 @@ interface Raw {
 	tag: string;
 	source: string | undefined;
 	looped: boolean;
+	map: string | undefined;
 	props: Record<string, unknown>;
 	text: string | undefined;
 	children: Raw[];
@@ -145,7 +148,7 @@ function rawOfEntity(world: World, entity: Entity): Raw | undefined {
 		const raw = rawOfEntity(world, child);
 		if (raw) children.push(raw);
 	}
-	return { tag: element.tag, source: entity.get(Source)?.value, looped: entity.has(Loop), props: element.props, text: element.text, children, entity };
+	return { tag: element.tag, source: entity.get(Source)?.value, looped: entity.has(Loop), map: entity.get(Mapped)?.value, props: element.props, text: element.text, children, entity };
 }
 
 /** `node` and what is under it, or undefined for DOM content and text, which a record keeps but the stage does not. */
@@ -159,38 +162,57 @@ function rawOfRecorded(node: RecordedNode): Raw | undefined {
 		if (raw) children.push(raw);
 		else if (child.tag === '#text') text += child.data ?? '';
 	}
-	return { tag: node.tag, source: node.source, looped: node.loop !== undefined, props: node.props, text: text || undefined, children };
+	return { tag: node.tag, source: node.source, looped: node.loop !== undefined, map: node.map, props: node.props, text: text || undefined, children };
+}
+
+/**
+ * How `tree` reads what it is not going to change: a comparison that only
+ * holds two renderings of one project against each other (see
+ * `stageDifference`) takes loops as they come, and leaves out what it cannot
+ * compare — code in a prop, what an `<html>` holds — which is the same code
+ * in both.
+ */
+interface Reading {
+	lenient?: boolean;
 }
 
 /** Checks what is said of an element, and keeps of it what a comparison reads. */
-function tree(raw: Raw): Tree {
+function tree(raw: Raw, reading: Reading = {}): Tree {
 	const { source } = raw;
 	if (!source || isPendingSource(source)) refuse(`a <${raw.tag}> has no name in the file yet`);
 	// Every iteration of a loop answers to the loop's one element.
-	if (raw.looped) refuse('a loop rendered an element');
-	if (OPAQUE.has(raw.tag)) refuse(`<${raw.tag}> holds content its props do not describe`);
+	if (raw.looped && !reading.lenient) refuse('a loop rendered an element');
+	if (OPAQUE.has(raw.tag) && !reading.lenient) refuse(`<${raw.tag}> holds content its props do not describe`);
 
 	const props: Record<string, PropValue> = {};
 	for (const [name, value] of Object.entries(raw.props)) {
 		// Where the user is looking is the file's business, not the composition's.
 		// `false` is how an editor unsets a prop: the same thing as never having set it.
 		if (VIEW_PROPS.has(name) || value === false) continue;
-		if (!isPropValue(value)) refuse(`${name} of <${raw.tag}> is not plain data`);
+		if (!isPropValue(value)) {
+			if (reading.lenient) continue;
+			refuse(`${name} of <${raw.tag}> is not plain data`);
+		}
 		props[name] = structuredClone(value);
 	}
 
 	// Only a `<text>` is what it says; a caption's words come from its track.
 	const text = raw.tag === 'text' && raw.text ? { text: raw.text } : {};
-	return { source, tag: raw.tag, props, ...text, children: raw.children.map(tree), ...(raw.entity === undefined ? {} : { entity: raw.entity }) };
+	return {
+		source, tag: raw.tag, props, ...text,
+		children: raw.children.map((child) => tree(child, reading)),
+		...(raw.entity === undefined ? {} : { entity: raw.entity }),
+		...(raw.map === undefined ? {} : { map: raw.map }),
+	};
 }
 
 /** The composition the stage holds, with the entity each element was read from. */
-function readStage(world: World): Composition {
+function readStage(world: World, reading: Reading = {}): Composition {
 	const root = world.get(Root)!;
 	const scenes: Tree[] = [];
 	for (const entity of getEntityChildren(world, root)) {
 		const raw = rawOfEntity(world, entity);
-		if (raw) scenes.push(tree(raw));
+		if (raw) scenes.push(tree(raw, reading));
 	}
 	return { background: colorToHex(root.get(Background)?.value ?? DEFAULT_BACKGROUND), scenes };
 }
@@ -209,16 +231,41 @@ export function captureComposition(world: World): Composition {
 }
 
 /** The composition the project in `code` says, from a record of rendering it. Exported for the tests. */
-export function recordComposition(code: string): Composition {
+export function recordComposition(code: string, reading: Reading = {}): Composition {
 	const recording = recordProject(code);
 	if (recording.reactive || recording.inspect.length) refuse('the new file reacts to signals');
 
 	const scenes: Tree[] = [];
 	for (const node of recording.stage.children) {
 		const raw = rawOfRecorded(node);
-		if (raw) scenes.push(tree(raw));
+		if (raw) scenes.push(tree(raw, reading));
 	}
 	return { background: colorToHex(parseColor(recording.background) ?? DEFAULT_BACKGROUND), scenes };
+}
+
+/**
+ * Where what the project in `code` renders differs from what the stage holds,
+ * as a path to the first difference, or undefined when they say the same. The
+ * stage is read with `rename`'s sources for the entities it lists — the names
+ * a write is about to give them — so a file that spells the stage out under
+ * new names is held against the stage itself. What neither side can say as
+ * data (see `Reading`) is left out of it; anything that keeps the two from
+ * being compared at all comes back as the difference.
+ */
+export function stageDifference(world: World, code: string, rename: ReadonlyMap<Entity, string>): string | undefined {
+	try {
+		const stage = readStage(world, { lenient: true });
+		const renamed = (trees: Tree[]): Tree[] => trees.map((tree) => ({
+			...tree,
+			source: (tree.entity && rename.get(tree.entity)) ?? tree.source,
+			children: renamed(tree.children),
+		}));
+		const file = recordComposition(code, { lenient: true });
+		if (stage.background !== file.background) return 'the stage background';
+		return difference(renamed(stage.scenes), file.scenes, '');
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
 }
 
 /** `trees` and everything under them, in document order. */
@@ -375,6 +422,16 @@ function reconcile(world: World, editor: DocumentEditor, before: Composition, af
 		for (const child of parent.children) place(child);
 	};
 	for (const scene of after.scenes) place(scene);
+
+	// A `.map`'s stamp names the file it was compiled from (see `Mapped`): the
+	// stage takes the new file's, so the list can be spelled out from it.
+	for (const [wanted, entity] of stage) {
+		if (wanted.map === undefined) entity.remove(Mapped);
+		else if (entity.get(Mapped)?.value !== wanted.map) {
+			entity.add(Mapped);
+			entity.set(Mapped, { value: wanted.map });
+		}
+	}
 
 	// Last, so what was moved out of an element that is going has left it.
 	const matched = new Set(pairs.values());

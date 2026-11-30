@@ -55,6 +55,44 @@ export const LOOP_TAGS: readonly string[] = ["For", "Index"];
 export const isLoopTag = (tag: string): boolean => LOOP_TAGS.includes(tag);
 
 /**
+ * Attribute the compile step stamps onto every composition element written in
+ * the callback of a `.map` (`{shots.map((shot) => <video … />)}`). Like a
+ * loop's, its entities share one `SOURCE_ATTR`; unlike a loop's, the editor
+ * never writes such a list out on its own: an edit to one of them is refused,
+ * as to any element the project renders more than once, until the person asks
+ * for the list to be spelled out element by element. The stamp is what that
+ * request needs, or why it cannot be made: either a loop stamp
+ * (`<file>:<position of the body's first element>#<digest>`, see LOOP_ATTR),
+ * when the compile found the list one the file can be asked to spell out, or
+ * `<file>:<position>!<decline>` (see `MapDecline`) when it did not. Only the
+ * nearest `.map` is named.
+ */
+export const MAP_ATTR = "__map";
+
+/**
+ * Why the compile found a `.map` the file cannot be asked to spell out: its
+ * items are computed by code rather than written as JSX (`callback`), are
+ * partly built by a component or hold HTML (`component`), hold elements or
+ * text that depend on the item (`conditional`), are each several elements
+ * side by side (`fragment`), sit in or hold another list (`nested`), or the
+ * list is not written where it is shown (`placement`: built into a variable,
+ * behind a condition).
+ */
+export type MapDecline = "callback" | "component" | "conditional" | "fragment" | "nested" | "placement";
+
+const MAP_DECLINES: ReadonlySet<string> = new Set<MapDecline>(["callback", "component", "conditional", "fragment", "nested", "placement"]);
+
+/** The stamp of a `.map` the file cannot be asked to spell out (see `MAP_ATTR`). */
+export const formatDeclinedMap = (file: string, position: number, decline: MapDecline): string =>
+  `${formatSource(file, position)}!${decline}`;
+
+/** Why a `.map` stamp says its list cannot be spelled out, or undefined for one that says it can. */
+export function mapDecline(stamp: string): MapDecline | undefined {
+  const decline = /:\d+!([a-z]+)$/.exec(stamp)?.[1];
+  return decline !== undefined && MAP_DECLINES.has(decline) ? (decline as MapDecline) : undefined;
+}
+
+/**
  * What a prop can be worth in a source file: JSON, essentially. It is the
  * vocabulary an edit is expressed in — the value as a project would have
  * written it, not as a host happens to store it, so a color travels as

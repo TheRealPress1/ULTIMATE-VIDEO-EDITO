@@ -17,10 +17,10 @@ import {
 	updateProjectRecord,
 } from '@/lib/db';
 
-import type { CompileResult, MissingProjectChoice, ProjectInfo, SourceEdit, WriteResult } from '@desktop/main-channels';
+import type { CompileResult, MissingProjectChoice, ProjectInfo, SourceEdit, WritePlan, WriteResult } from '@desktop/main-channels';
 import type { ProjectRecord } from '@/lib/db';
 
-export type { CompileResult, MissingProjectChoice, ProjectInfo, ProjectRecord, SourceEdit, WriteResult };
+export type { CompileResult, MissingProjectChoice, ProjectInfo, ProjectRecord, SourceEdit, WritePlan, WriteResult };
 
 // The folder the save picker starts in: the parent of the last project
 // saved. One localStorage value, read synchronously. Kept under the key the
@@ -319,6 +319,15 @@ export function compileProject(dir: string): Promise<CompileResult> {
  */
 export function writeProject(dir: string, edits: SourceEdit[], operationId?: string): Promise<WriteResult> {
 	return mainBridge.call(MAIN_CHANNELS.PROJECTS_WRITE, { dir, edits, operationId });
+}
+
+/**
+ * What `writeProject` would make of the project, and the project compiled as
+ * it would leave it, with nothing written: a dry run of a write the canvas
+ * holds against what it shows first (see `engine/spell-out`).
+ */
+export function planProjectWrite(dir: string, edits: SourceEdit[]): Promise<WritePlan> {
+	return mainBridge.call(MAIN_CHANNELS.PROJECTS_PLAN_WRITE, { dir, edits });
 }
 
 /** The project's config (the `diffusion` field of its package.json), unparsed; null when absent. */

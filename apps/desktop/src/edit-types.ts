@@ -152,6 +152,22 @@ export type SourceEdit = SourceSet | SourceInsert | SourceMove | SourceRemove | 
  */
 export type UnrollDecline = "stale" | "unsupported";
 
+/** What the project compiles to, or why it would not. */
+export type CompileResult =
+  { ok: true; code: string } | { ok: false; error: string };
+
+/**
+ * What a write would come to, without its being made (see `planWrite`): the
+ * result it would answer with, and the project compiled as the write would
+ * leave it (`code`), or why that compile failed (`error`). Neither when the
+ * write would fail or change nothing.
+ */
+export interface WritePlan {
+  result: WriteResult;
+  code?: string;
+  error?: string;
+}
+
 export interface WriteResult {
   /** Sources that could not be written, as `id` or `id (prop)`. */
   skipped: string[];
