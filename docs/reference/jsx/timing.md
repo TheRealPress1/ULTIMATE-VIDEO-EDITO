@@ -22,7 +22,7 @@ Times are **parent-relative**: a clip inside a [`<group>`](./group.md) or a [`<s
 - Instead of setting `start`, a media node can derive its placement from another node's audio with `syncTo` (see [audio-sync.md](./audio-sync.md)).
 - **Containers span their children.** A `<group>` or a `<sequence>` with no `end` of its own begins where its earliest child begins and ends where its last one ends, and follows them as they move. Give it an `end` and it trims them instead.
 - **A media node with no timing fits its natural duration** at `start` 0.
-- **A sourceless node with no `end` gets a fixed 16-second duration** — as does a still image, which has no duration of its own, and an empty container, which has nothing to span.
+- **A sourceless node with no `end` gets a fixed 16-second duration**, at any frame rate — as does a still image, which has no duration of its own, and an empty container, which has nothing to span.
 - A [`<sequence>`](./sequences.md) does not position its children for you: give each an explicit `start` (the next clip's `start` is the previous clip's end).
 
 > Examples:

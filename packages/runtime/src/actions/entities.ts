@@ -5,8 +5,8 @@
 // Entity lifecycle actions (was api/entities.ts). No history layer here: the
 // app records undo entries by observing koota add/remove/change events.
 
-import { DEFAULT_DURATION_FRAMES } from '../constants';
 import { Computed, Cache } from '../traits';
+import { defaultDurationFrames } from '../utils/time';
 
 import type { Entity, World } from 'koota';
 
@@ -16,6 +16,7 @@ import type { Entity, World } from 'koota';
  * of the stage, i.e. top-level, until appendChild re-parents it.
  */
 export function createEntity(world: World): Entity {
+	const duration = defaultDurationFrames(world);
 	return world.spawn(
 		// Overrides where the neutral trait default differs from the values a
 		// fresh unparented entity must render with.
@@ -23,8 +24,8 @@ export function createEntity(world: World): Entity {
 			width: 300,
 			height: 300,
 			strokeWidth: 1,
-			end: DEFAULT_DURATION_FRAMES,
-			duration: DEFAULT_DURATION_FRAMES,
+			end: duration,
+			duration,
 		}),
 		Cache,
 	);

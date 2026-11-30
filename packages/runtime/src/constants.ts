@@ -4,7 +4,12 @@
 
 export const CONONICAL_TIME_BASE = 1e6;
 
-export const DEFAULT_DURATION_FRAMES = 16 * 30;
+/**
+ * How long a node with nothing to measure its length by lasts: a shape or a
+ * text with no `end`, a still, an empty container. In seconds, so it is the
+ * same 16 s at every frame rate (see `defaultDurationFrames`).
+ */
+export const DEFAULT_DURATION_SECONDS = 16;
 
 export const LINEAR_GRADIENT_DEFAULTS = { x1: 0, y1: 0.5, x2: 1, y2: 0.5 };
 export const ELLIPTICAL_GRADIENT_DEFAULTS = { cx: 0.5, cy: 0.5, rx: 0.5, ry: 0.5 };

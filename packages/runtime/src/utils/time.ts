@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { CONONICAL_TIME_BASE, PaintType } from '../constants';
+import { CONONICAL_TIME_BASE, DEFAULT_DURATION_SECONDS, PaintType } from '../constants';
 import {
 	Audio, AssetId, Cache, Computed, Geometry, Paint, Trim, Library, FrameRate,
 	Delay, PlaybackRate, SourceFrameRate,
@@ -27,6 +27,15 @@ export function secondsToFrames(seconds: number = 0, fps: number = 30) {
 
 export function framesToSeconds(frames: number = 0, fps: number = 30) {
 	return snapToMs(frames / fps);
+}
+
+/**
+ * The default length in `world`'s frames. A count of frames at 30 would last
+ * 20 s in a world at 24 and 8 s in one at 60, and an export remounts the
+ * project at its own rate.
+ */
+export function defaultDurationFrames(world: World): number {
+	return secondsToFrames(DEFAULT_DURATION_SECONDS, world.get(FrameRate)?.value ?? 30);
 }
 
 function splitTimecode(seconds: number, frameRate: number): [hours: number, minutes: number, seconds: number, frames: number] {

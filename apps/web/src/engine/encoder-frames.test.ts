@@ -216,4 +216,11 @@ describe('an export', () => {
 		// 31, 100 and 301 frames came out one short; 90 and 200 did not.
 		expect(restored).toBe(3);
 	});
+
+	it.each([['24', 24, 384], ['60', 60, 960], ['30000/1001', 30000 / 1001, 480]] as const)('of a shape with no end at %s fps lasts 16 s', async (_, rate, frames) => {
+		const scene = capture(rate, sceneOf(shape()));
+		expect(scene.get(Computed)?.duration).toBe(frames);
+		await encode({ audio: false });
+		expect(recorded.frames).toHaveLength(frames);
+	});
 });
