@@ -10,11 +10,15 @@
 // (project-config.ts), and the stage is put up again at it (editor.tsx).
 
 import {
-	AdjustmentLayer, Audio, Caption, Computed, Geometry, Group, Host, Name, PlaybackRate,
-	STANDARD_FRAME_RATES, findGeometryAsset, frameRateLabel, frameRateOf, frameRateValue,
+	AdjustmentLayer, Audio, Cache, Caption, Computed, Geometry, Group, Host, LoadRequest, Name, PendingSource, PlaybackRate,
+	STANDARD_FRAME_RATES, Source, findGeometryAsset, frameRateLabel, frameRateOf, frameRateValue,
 	getSceneAncestor, isScene, parseFrameRate, sameFrameRate,
 } from '@diffusionstudio/runtime';
 import { parseTime } from '@diffusionstudio/jsx';
+
+import { stageSays } from './external-edit';
+import { getEditHistory } from './history';
+import { frameRateChanges } from './project-frame-rate';
 
 import type { Asset, VideoAsset } from '@diffusionstudio/assets';
 import type { Rational } from '@diffusionstudio/runtime';
@@ -185,23 +189,81 @@ export function videoAdoption(world: World, clips: readonly Entity[], current: R
 }
 
 /**
+ * Whether the undo history outlives putting `code` up at `rate` in place of
+ * the stage in `world`. A mount from the file usually starts the history
+ * over, but a new rate alone, over a stage that says what `code` says, puts
+ * the same elements up again under the same stamps, which are what the
+ * history names them by: the drop that set a new project's rate can still be
+ * undone at it.
+ */
+export function retimeKeepsHistory(world: World, code: string, rate: Rational): boolean {
+	return frameRateChanges(world, rate) && stageSays(world, code);
+}
+
+/**
+ * Whether the media `clip` shows is still being found: a src the library has
+ * yet to resolve (a file still being imported, an absolute path being
+ * probed), on the clip or on a fill (a `<rect>` shows its `<videoPaint>`'s).
+ * Until it is found nothing says whether the clip is a video, or at what rate.
+ */
+export function awaitingMedia(world: World, clip: Entity): boolean {
+	if (findGeometryAsset(world, clip)) return false;
+	return [clip, ...(clip.get(Cache)?.fills ?? [])].some((entity) => entity.has(LoadRequest) || entity.has(PendingSource));
+}
+
+/**
+ * Calls `listener` each time a src the library was resolving is found, or
+ * fails to be: when a clip that was awaiting its media can say what it is.
+ * Returns the unsubscribe.
+ */
+export function onMediaSettled(world: World, listener: () => void): () => void {
+	return world.onRemove(PendingSource, () => listener());
+}
+
+/** What the adoption asks of the project whose rate it sets: the config, in the editor. */
+export interface AdoptingProject {
+	/** Whether the project names a frame rate, even one it cannot read. */
+	rateSet(): boolean;
+	/** The rate it plays at. */
+	rate(): Rational;
+	/** Sets the rate the first video asks for, and says so. */
+	adopt(adoption: Adoption): void;
+	/** Sets the rate without a word, or with null names none again: a redo or an undo of the adoption. */
+	setRate(rate: Rational | null): Promise<void>;
+}
+
+/**
  * Sets a new project's rate from the first video put on it, once. Armed when
- * a project goes up with no clips and no rate of its own; the first time the
- * stage then has clips, the first video among them (if any) says the rate,
- * and it disarms, as it does once the project names a rate: anything already
- * cut is the user's to retime, with the Timebase control.
+ * the project opens with no clips and no rate of its own. The first time the
+ * stage then has clips, and each knows what it shows, the first video among
+ * them (if any) says the rate, and it disarms, as it does once the project
+ * names a rate: anything already cut is the user's to retime, with the
+ * Timebase control. The rate goes in the undo step that put the video on, so
+ * undoing the drop leaves the project as new as it was, rate and all.
  */
 export class FrameRateAdoption {
 	private armed = false;
+	private opened = false;
 
-	public constructor(private readonly project: { rateSet(): boolean; adopt(adoption: Adoption): void }) {}
+	public constructor(private readonly project: AdoptingProject) {}
 
-	/** A new mount of the project: armed when it has nothing on it and names no rate. */
+	/**
+	 * A mount of the project. The first, as it opens, arms the adoption when
+	 * the stage has nothing on it and the project names no rate. A later one
+	 * puts a new stage up in place of the last (a file edit that could not be
+	 * made in place, as the first scene an agent writes into a new project
+	 * cannot): that is a change like any other.
+	 */
 	public mounted(world: World): void {
+		if (this.opened) {
+			this.changed(world);
+			return;
+		}
+		this.opened = true;
 		this.armed = !this.project.rateSet() && projectClips(world).length === 0;
 	}
 
-	/** The stage changed: by a hand edit, or a file edit applied in place. */
+	/** The stage changed: by a hand edit, a file edit, or a clip's media being found. */
 	public changed(world: World): void {
 		if (!this.armed) return;
 		if (this.project.rateSet()) {
@@ -209,9 +271,33 @@ export class FrameRateAdoption {
 			return;
 		}
 		const clips = projectClips(world);
-		if (!clips.length) return;
+		// Nothing to go by yet: no clip, or one that cannot say yet whether it is a video.
+		if (!clips.length || clips.some((clip) => awaitingMedia(world, clip))) return;
 		this.armed = false;
 		const adoption = videoAdoption(world, clips, frameRateOf(world));
-		if (adoption) this.project.adopt(adoption);
+		if (!adoption) return;
+		this.project.adopt(adoption);
+		this.undoable(world, adoption);
+	}
+
+	/** Puts the rate in the step that put its video on, where one did: a drop, or an agent's edit made in place. */
+	private undoable(world: World, { rate, clip }: Adoption): void {
+		const source = clip.get(Source)?.value;
+		if (!source) return;
+		getEditHistory(world).attach(source, {
+			key: 'frame-rate',
+			undo: () => {
+				// Only the rate the video set is taken back: one picked since is the user's.
+				if (!this.project.rateSet() || !sameFrameRate(this.project.rate(), rate)) return;
+				void this.project.setRate(null).then(
+					() => { this.armed = true; },
+					(error: unknown) => console.error('[projects] could not take the frame rate back:', error));
+			},
+			redo: () => {
+				this.armed = false;
+				if (this.project.rateSet()) return;
+				void this.project.setRate(rate).catch((error: unknown) => console.error('[projects] could not set the frame rate again:', error));
+			},
+		});
 	}
 }

@@ -236,14 +236,20 @@ export class ProjectConfig {
 	 * times stay the seconds they are, so the stage has to be put up again at
 	 * the new rate; whoever shows it hears through `onFrameRateSet` once the
 	 * file holds the rate. The app's own config writes do not reach the
-	 * project's watcher.
+	 * project's watcher. Null takes the setting out of the file, as an undo
+	 * of the rate a first video gave a new project does: it plays at 30 and
+	 * names none again.
 	 */
-	public async setFrameRate(rate: Rational): Promise<void> {
+	public async setFrameRate(rate: Rational | null): Promise<void> {
 		await this.ensureReadable();
-		this.frameRateSignal[1](rate);
-		this.frameRateSetSignal[1](true);
-		await this.save({ ...this.raw, frameRate: frameRateSetting(rate) });
-		for (const listener of [...this.frameRateListeners]) listener(rate);
+		const playing = rate ?? parseProjectFrameRate(undefined);
+		this.frameRateSignal[1](playing);
+		this.frameRateSetSignal[1](rate !== null);
+		const next = { ...this.raw };
+		if (rate) next.frameRate = frameRateSetting(rate);
+		else delete next.frameRate;
+		await this.save(next);
+		for (const listener of [...this.frameRateListeners]) listener(playing);
 	}
 
 	/** Calls `listener` after each `setFrameRate` has written the file. Returns the unsubscribe. */

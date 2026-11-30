@@ -37,7 +37,7 @@ import { disposeFootageService } from '@/engine/footage';
 import { disposeVisualService } from '@/engine/visual-footage';
 import { attachProjectConfig, isProjectConfigFile } from '@/engine/project-config';
 import { frameRateChanges, mountAtFrameRate } from '@/engine/project-frame-rate';
-import { FrameRateAdoption } from '@/engine/timebase';
+import { FrameRateAdoption, onMediaSettled, retimeKeepsHistory } from '@/engine/timebase';
 import { rememberProjectBundle } from '@/lib/db';
 import { whenPointerIdle } from '@/lib/pointer-idle';
 import { isCacheFile } from '@diffusionstudio/assets';
@@ -168,9 +168,11 @@ export function EditorPage() {
     // once a gesture is done: a drop of several clips is one change.
     const adoption = new FrameRateAdoption({
       rateSet: () => config.frameRateSet(),
+      rate: () => config.frameRate(),
       adopt: ({ rate, name }) => void config.setFrameRate(rate).then(
         () => toast(`Timeline set to ${frameRateLabel(rate)} fps to match ${name}`, { action: { label: 'Change', onClick: showTimebase } }),
         (error: Error) => console.error('[projects] could not set the frame rate:', error)),
+      setRate: (rate) => config.setFrameRate(rate),
     });
     let adoptionQueued = false;
     const checkAdoption = (): void => {
@@ -181,6 +183,8 @@ export function EditorPage() {
         if (!disposed) adoption.changed(world);
       });
     };
+    // A clip whose file is still being found says whether it is a video once it is.
+    const stopSettling = onMediaSettled(world, checkAdoption);
     // The app writes the rate without the watcher hearing: the stage goes up again at it here.
     const stopRetiming = config.onFrameRateSet(() => load());
 
@@ -220,13 +224,14 @@ export function EditorPage() {
         console.info('[projects] mounted the project again:', outcome.reason);
       }
 
+      // What was done before a new rate (the drop that set it) can still be undone at it.
+      const keepHistory = mounted !== undefined && retimeKeepsHistory(world, code, rate);
       // The old render goes first: there is only one stage per world.
       unmount();
       mounted = mountAtFrameRate(code, world, rate);
       mountedCode = code;
       // The `@inspect` variables this mount declared, for the inspector.
       setInspectEntries(world, mounted.inspect);
-      adoption.mounted(world);
       // The rendered scene knows which element every entity came from, so
       // from here on an edit in the editor can find its way back.
       writer = createEditWriter(dir, world);
@@ -244,8 +249,9 @@ export function EditorPage() {
       });
       unlisten = () => { stopWriting(); stopRefusing(); };
       // A mount comes from the file: edits recorded against the document it
-      // replaced cannot be replayed against this one.
-      getEditHistory(world).reset();
+      // replaced cannot be replayed against this one, unless it said the same.
+      if (!keepHistory) getEditHistory(world).reset();
+      adoption.mounted(world);
     };
 
     const loadProject = async (): Promise<void> => {
@@ -349,6 +355,7 @@ export function EditorPage() {
       captureProjectCover(dir, engine.snapshot());
       refreshProject(dir);
       unwatch();
+      stopSettling();
       stopRetiming();
       unmount();
       config.dispose();

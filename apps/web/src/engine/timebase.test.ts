@@ -4,19 +4,22 @@ vi.hoisted(() => {
   vi.stubGlobal('document', { fonts: { addEventListener() {} }, createTextNode: (text: string) => Object.assign(new Text(), { data: text, textContent: text, remove() {} }) });
 });
 import { renderAuthored } from '@diffusionstudio/reconciler';
-import { Computed, Library, Source, createRuntimeWorld, frameRateOf } from '@diffusionstudio/runtime';
+import { Computed, Library, LoadRequest, Source, assetSystem, createRuntimeWorld } from '@diffusionstudio/runtime';
 import { getDocumentEditor } from './editor';
+import { applyExternalEdit, stageSays } from './external-edit';
+import { getEditHistory } from './history';
 import { mountAtFrameRate } from './project-frame-rate';
 import { bundle, el } from './project-fixture';
 import {
-  FrameRateAdoption, adoptionRateOf, clipFramesAt, listClipNames, nearestStandardRate, planTimebaseChange,
-  projectClips, timebaseLabel, timebaseOptions, timebaseStep,
+  FrameRateAdoption, adoptionRateOf, clipFramesAt, clipName, listClipNames, nearestStandardRate,
+  onMediaSettled, planTimebaseChange, projectClips, timebaseLabel, timebaseOptions, timebaseStep,
 } from './timebase';
 
 import type { Asset, AssetLibrary, VideoAsset } from '@diffusionstudio/assets';
 import type { Mount } from '@diffusionstudio/reconciler';
 import type { Rational } from '@diffusionstudio/runtime';
 import type { Spec } from './project-fixture';
+import type { Adoption } from './timebase';
 import type { Entity, World } from 'koota';
 
 afterAll(() => vi.unstubAllGlobals());
@@ -50,6 +53,35 @@ function open(root: Spec, at: Rational, assets: Asset[] = []): World {
 
 const find = (world: World, id: string): Entity => world.query(Source).find((entity) => entity.get(Source)?.value === `index.tsx:${id}`)!;
 const scene = (children: Spec[]) => el('Stage', 'stage', {}, [el('Scene', 'scene', { width: 1920, height: 1080, active: true }, children)]);
+
+/** Puts a video of `src` on the scene by hand, as a drop from the Project panel does. */
+const drop = (world: World, src: string, name?: string): Entity[] => getDocumentEditor(world).insertElement(find(world, 'scene'), () =>
+  renderAuthored({ tag: 'video', props: { ...(name ? { name } : {}), src, width: 1920, height: 1080 }, children: [] }));
+
+/** What the adoption did to a project: the rate the project names, and every adoption it was told of. */
+type ProjectState = { named: Rational | undefined; adopted: Adoption[] };
+
+/** A project as the adoption sees it, naming `named` (none when absent), with an adoption for it. */
+function newProject(named?: Rational): { state: ProjectState; adoption: FrameRateAdoption } {
+  const state: ProjectState = { named, adopted: [] };
+  const adoption = new FrameRateAdoption({
+    rateSet: () => state.named !== undefined,
+    rate: () => state.named ?? rate(30),
+    adopt: (found) => {
+      state.adopted.push(found);
+      state.named = found.rate;
+    },
+    // As the config does, the rate is set once the file has been read: not before the check a redo's insert queues.
+    setRate: async (to) => {
+      await Promise.resolve();
+      state.named = to ?? undefined;
+    },
+  });
+  return { state, adoption };
+}
+
+/** Lets what an undo or redo set going finish. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Clips of every kind of length at 30: a one-frame flash that lands its in
 // and out on the same frame at 24 (frames 2 and 3 of 30 are 1.6 and 2.4 of
@@ -157,52 +189,181 @@ describe('the rate a new project takes from its first video', () => {
   it('is taken once, from the first video put on an empty project that names no rate', () => {
     const clip = video('clip.mp4', 24000 / 1001, '24000/1001');
     const world = open(scene([]), rate(30), [clip]);
-    const adopted: unknown[] = [];
-    let rateSet = false;
-    const adoption = new FrameRateAdoption({ rateSet: () => rateSet, adopt: (found) => adopted.push(found) });
+    const { state, adoption } = newProject();
     adoption.mounted(world);
 
     adoption.changed(world);
-    expect(adopted).toEqual([]);
+    expect(state.adopted).toEqual([]);
 
-    const editor = getDocumentEditor(world);
-    editor.insertElement(find(world, 'scene'), () => renderAuthored({ tag: 'video', props: { name: 'Interview', src: 'clip.mp4', width: 1920, height: 1080 }, children: [] }));
+    drop(world, 'clip.mp4', 'Interview');
     adoption.changed(world);
-    expect(adopted).toEqual([{ rate: NTSC_24, clip: expect.anything(), name: 'Interview' }]);
+    expect(state.adopted).toEqual([{ rate: NTSC_24, clip: expect.anything(), name: 'Interview' }]);
 
     // Once: a second video, or the same one moved, does not set it again.
-    editor.insertElement(find(world, 'scene'), () => renderAuthored({ tag: 'video', props: { src: 'clip.mp4', width: 1920, height: 1080 }, children: [] }));
+    drop(world, 'clip.mp4');
     adoption.changed(world);
-    expect(adopted).toHaveLength(1);
+    expect(state.adopted).toHaveLength(1);
+  });
 
-    // Nor does a project that has named a rate, or had clips when it opened.
-    rateSet = true;
-    adoption.mounted(open(scene([]), rate(30), [clip]));
-    rateSet = false;
-    const cutAlready = open(cut(), rate(30), [...footage, clip]);
-    adoption.mounted(cutAlready);
-    getDocumentEditor(cutAlready).insertElement(find(cutAlready, 'scene'), () => renderAuthored({ tag: 'video', props: { src: 'clip.mp4', width: 1920, height: 1080 }, children: [] }));
-    adoption.changed(cutAlready);
-    expect(adopted).toHaveLength(1);
-    expect(frameRateOf(cutAlready)).toEqual(rate(30));
+  it('is never taken by a project that names a rate, or had clips when it opened', () => {
+    const clip = video('clip.mp4', 24000 / 1001, '24000/1001');
+    const attempt = (named: Rational | undefined, root: Spec, change?: (state: ProjectState) => void) => {
+      const world = open(root, rate(30), [...footage, clip]);
+      const { state, adoption } = newProject(named);
+      adoption.mounted(world);
+      change?.(state);
+      drop(world, 'clip.mp4');
+      adoption.changed(world);
+      return state.adopted;
+    };
+    // Named when it opens, and still when the video goes on.
+    expect(attempt(rate(30), scene([]))).toEqual([]);
+    // Named when it opens, and the setting taken out by hand before the video: what it said when it opened was the user's.
+    expect(attempt(rate(30), scene([]), (state) => { state.named = undefined; })).toEqual([]);
+    // Named after it opened, before the first video.
+    expect(attempt(undefined, scene([]), (state) => { state.named = rate(25); })).toEqual([]);
+    // Cut already.
+    expect(attempt(undefined, cut())).toEqual([]);
   });
 
   it('is not taken when the first clip is no video, or a video at the project\'s rate', () => {
     const clip = video('clip.mp4', 24, '24/1');
-    const adopted: unknown[] = [];
-    const adoption = new FrameRateAdoption({ rateSet: () => false, adopt: (found) => adopted.push(found) });
 
     const titled = open(scene([]), rate(30), [clip]);
-    adoption.mounted(titled);
+    const first = newProject();
+    first.adoption.mounted(titled);
     getDocumentEditor(titled).insertElement(find(titled, 'scene'), () => renderAuthored({ tag: 'text', props: {}, text: 'Title', children: [] }));
-    adoption.changed(titled);
-    getDocumentEditor(titled).insertElement(find(titled, 'scene'), () => renderAuthored({ tag: 'video', props: { src: 'clip.mp4', width: 1920, height: 1080 }, children: [] }));
-    adoption.changed(titled);
+    first.adoption.changed(titled);
+    drop(titled, 'clip.mp4');
+    first.adoption.changed(titled);
+    expect(first.state.adopted).toEqual([]);
 
     const same = open(scene([]), rate(24), [clip]);
-    adoption.mounted(same);
-    getDocumentEditor(same).insertElement(find(same, 'scene'), () => renderAuthored({ tag: 'video', props: { src: 'clip.mp4', width: 1920, height: 1080 }, children: [] }));
-    adoption.changed(same);
-    expect(adopted).toEqual([]);
+    const second = newProject();
+    second.adoption.mounted(same);
+    drop(same, 'clip.mp4');
+    second.adoption.changed(same);
+    expect(second.state.adopted).toEqual([]);
+  });
+
+  it('is taken from the first scene an agent writes into a new project, though that goes up as a new stage', () => {
+    const clip = video('b-roll/drone.mp4', 24000 / 1001, '24000/1001');
+    // What `open` writes into a new folder: a stage and no scene.
+    const starter = el('Stage', 'stage', { background: '#161616' });
+    const world = open(starter, rate(30), [clip]);
+    const { state, adoption } = newProject();
+    adoption.mounted(world);
+
+    const written = bundle(el('Stage', 'stage', { background: '#161616' }, [
+      el('Scene', 'scene', { width: 1920, height: 1080, active: true }, [el('Video', 'drone', { name: 'Drone', src: 'b-roll/drone.mp4' })]),
+    ]));
+    expect(applyExternalEdit(world, mounts.at(-1)!, written)).toEqual({ applied: false, reason: 'scenes were added, removed or reordered' });
+    mounts.pop()!.dispose();
+    mounts.push(mountAtFrameRate(written, world, rate(30)));
+    adoption.mounted(world);
+    expect(state.adopted).toEqual([{ rate: NTSC_24, clip: find(world, 'drone'), name: 'Drone' }]);
+  });
+
+  it('waits for a clip whose file is still being found, and takes the rate once it is', async () => {
+    const clip = video('clip.mp4', 24000 / 1001, '24000/1001');
+    const world = createRuntimeWorld('timebase');
+    worlds.push(world);
+    // A file the library has yet to probe: known by its id once found, and by no path until then.
+    let found: (asset: Asset) => void = () => {};
+    world.set(Library, {
+      get: (key: string) => (key === clip.id ? clip : undefined),
+      resolve: () => new Promise<Asset>((resolve) => { found = resolve; }),
+    } as unknown as AssetLibrary);
+    const live = mountAtFrameRate(bundle(scene([])), world, rate(30));
+    mounts.push(live);
+    const { state, adoption } = newProject();
+    adoption.mounted(world);
+    const stop = onMediaSettled(world, () => adoption.changed(world));
+
+    // An agent names the file by its absolute path; the edit is made in place.
+    const written = scene([el('Video', 'clip', { name: 'Clip', src: '/footage/clip.mp4', width: 1920, height: 1080 })]);
+    expect(applyExternalEdit(world, live, bundle(written))).toMatchObject({ applied: true });
+    expect(find(world, 'clip').has(LoadRequest)).toBe(true);
+    adoption.changed(world);
+    assetSystem(world);
+    adoption.changed(world);
+    expect(state.adopted).toEqual([]);
+
+    found(clip);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.adopted).toEqual([{ rate: NTSC_24, clip: find(world, 'clip'), name: 'Clip' }]);
+    stop();
+  });
+
+  it('is taken back by an undo of the drop that set it, and set again by its redo', async () => {
+    const world = open(scene([]), rate(30), [video('clip.mp4', 24000 / 1001, '24000/1001'), video('other.mp4', 25, '25/1')]);
+    const history = getEditHistory(world);
+    history.reset();
+    const { state, adoption } = newProject();
+    adoption.mounted(world);
+    const names = () => projectClips(world).map(clipName);
+
+    drop(world, 'clip.mp4', 'Interview');
+    // The drop is a step once the handler that made it is done.
+    await Promise.resolve();
+    adoption.changed(world);
+    expect(state.named).toEqual(NTSC_24);
+
+    history.undo();
+    expect(names()).toEqual([]);
+    await settled();
+    expect(state.named).toBeUndefined();
+
+    history.redo();
+    expect(names()).toEqual(['Interview']);
+    // Quietly: the check the redo's insert sets off is no new adoption, and says nothing.
+    adoption.changed(world);
+    await settled();
+    expect(state.named).toEqual(NTSC_24);
+    expect(state.adopted).toHaveLength(1);
+
+    // Undone again, the project is as new as it was: the next video sets the rate.
+    history.undo();
+    await settled();
+    drop(world, 'other.mp4', 'Other');
+    await Promise.resolve();
+    adoption.changed(world);
+    expect(state.adopted.map((found) => found.rate)).toEqual([NTSC_24, rate(25)]);
+
+    // A rate picked since is the user's, and an undo of the drop leaves it.
+    state.named = rate(60);
+    history.undo();
+    await settled();
+    expect(names()).toEqual([]);
+    expect(state.named).toEqual(rate(60));
+    drop(world, 'clip.mp4');
+    adoption.changed(world);
+    expect(state.adopted).toHaveLength(2);
+  });
+});
+
+describe('the undo history across a new rate', () => {
+  it('carries over when the stage said what the file says, so the drop that set the rate can be undone', async () => {
+    const world = open(scene([]), rate(30), [video('clip.mp4', 24000 / 1001, '24000/1001')]);
+    const history = getEditHistory(world);
+    history.reset();
+    const editor = getDocumentEditor(world);
+    const [dropped] = drop(world, 'clip.mp4', 'Interview');
+    await Promise.resolve();
+
+    const written = bundle(scene([el('Video', 'interview', { name: 'Interview', src: 'clip.mp4', width: 1920, height: 1080 })]));
+    // Not the stage the file says until the write has named the clip.
+    expect(stageSays(world, written)).toBe(false);
+    editor.restamp({ [dropped!.get(Source)!.value]: 'index.tsx:interview' });
+    expect(stageSays(world, written)).toBe(true);
+    expect(stageSays(world, bundle(scene([])))).toBe(false);
+    expect(stageSays(world, bundle(scene([el('Video', 'interview', { name: 'Interview', src: 'clip.mp4', width: 1280, height: 1080 })])))).toBe(false);
+
+    // Put up again at the clip's rate, the same elements under the same stamps: the drop is still a step.
+    mounts.pop()!.dispose();
+    mounts.push(mountAtFrameRate(written, world, NTSC_24));
+    expect(projectClips(world)).toHaveLength(1);
+    history.undo();
+    expect(projectClips(world)).toEqual([]);
   });
 });

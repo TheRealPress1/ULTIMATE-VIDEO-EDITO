@@ -195,6 +195,12 @@ describe("setting a project's frame rate", () => {
 
     await config.setFrameRate({ num: 25, den: 1 });
     expect(mocks.write).toHaveBeenLastCalledWith('/project', expect.objectContaining({ frameRate: 25 }));
+
+    // Taken back (an undo of the rate a first video set): the file names none, and the project plays at 30.
+    await config.setFrameRate(null);
+    expect(mocks.write).toHaveBeenLastCalledWith('/project', { initialized: true, export: { scene: { format: 'mp4' } } });
+    expect(heard.at(-1)).toEqual({ rate: { num: 30, den: 1 }, written: 3 });
+    expect([config.frameRate(), config.frameRateSet()]).toEqual([{ num: 30, den: 1 }, false]);
     config.dispose();
   });
 
