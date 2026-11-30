@@ -74,6 +74,6 @@ A project has one frame rate, set in its `package.json` as `diffusion.frameRate`
 { "diffusion": { "frameRate": "24000/1001" } }
 ```
 
-Write it as a fraction (`"24000/1001"`, `"30000/1001"`, `"60000/1001"`) or a number (`24`, `25`, `30`, `50`, `60`); `23.976`, `29.97` and `59.94` are read as the NTSC fractions they stand for. With no `frameRate` the project runs at **30 fps**. A value that is not a frame rate is ignored, and the project runs at 30.
+Write it as a fraction (`"24000/1001"`, `"30000/1001"`, `"60000/1001"`) or a number (`24`, `25`, `30`, `50`, `60`); `23.976`, `29.97` and `59.94` are read as the NTSC fractions they stand for. With no `frameRate` the project runs at **30 fps**. A value that is not a frame rate (a fraction written upside down like `"1001/24000"`, or a rate under 1 or over 1000 fps) is ignored, and the project runs at 30.
 
 The rate is the timeline's grid: every time lands on the nearest frame of it, and `"Nf"` counts its frames. The file keeps its times in seconds, so changing the rate moves each one to the nearest frame of the new rate. Timecode in the editor counts at this rate: `HH:MM:SS:FF`, or drop-frame `HH:MM:SS;FF` at 29.97 and 59.94. A scene's export settings can name another rate for the exported file.

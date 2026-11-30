@@ -31,7 +31,9 @@ describe('frame rates as fractions', () => {
 		expect(parseFrameRate('29.97')).toEqual(NTSC_30);
 		expect(parseFrameRate(59.94)).toEqual(NTSC_60);
 		expect(parseFrameRate(30000 / 1001)).toEqual(NTSC_30);
-		for (const bad of ['fast', '', '0', 0, -24, '24/0', '1/0', Number.NaN, Infinity, null, {}, '30fps', 5000]) {
+		expect(parseFrameRate(1)).toEqual(rate(1));
+		expect(parseFrameRate('1000/1')).toEqual(rate(1000));
+		for (const bad of ['fast', '', '0', 0, -24, '24/0', '1/0', Number.NaN, Infinity, null, {}, '30fps', 5000, '1001/30000', 0.5, '0/1']) {
 			expect(parseFrameRate(bad), String(bad)).toBeUndefined();
 		}
 	});

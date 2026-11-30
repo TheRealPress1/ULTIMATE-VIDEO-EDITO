@@ -17,6 +17,10 @@ export type Rational = { num: number; den: number };
 /** The rate of a project that sets none, and of a world nothing has set: every project's before there were others. */
 export const DEFAULT_FRAME_RATE: Rational = { num: 30, den: 1 };
 
+/** The slowest and fastest rates a project may set. */
+const MIN_PROJECT_FRAME_RATE = 1;
+const MAX_PROJECT_FRAME_RATE = 1000;
+
 /** The rates an editor works at: 23.976, 24, 25, 29.97, 30, 50, 59.94 and 60. */
 export const STANDARD_FRAME_RATES: readonly Rational[] = [
 	{ num: 24000, den: 1001 },
@@ -87,12 +91,13 @@ export function snapFrameRate(value: number): Rational {
 /**
  * A rate as a project writes it: a fraction (`"24000/1001"`), a number
  * (`24`, `23.976`) or a numeric string (`"25"`). Decimals are snapped to the
- * rate they mean. Undefined for anything else, a rate of 0 or below, or one
- * above 1000.
+ * rate they mean. Undefined for anything else, and for a rate under 1 frame a
+ * second or above 1000: a fraction written upside down (`"1001/30000"`) would
+ * otherwise play the project at a frame every 30 s and empty its timeline.
  */
 export function parseFrameRate(value: unknown): Rational | undefined {
 	if (typeof value === 'number') {
-		return Number.isFinite(value) && value > 0 && value <= 1000 ? snapFrameRate(value) : undefined;
+		return Number.isFinite(value) && value >= MIN_PROJECT_FRAME_RATE && value <= MAX_PROJECT_FRAME_RATE ? snapFrameRate(value) : undefined;
 	}
 	if (typeof value !== 'string') return undefined;
 
@@ -100,7 +105,7 @@ export function parseFrameRate(value: unknown): Rational | undefined {
 	if (fraction) {
 		const num = Number(fraction[1]);
 		const den = Number(fraction[2]);
-		if (!(num > 0 && den > 0 && num / den <= 1000)) return undefined;
+		if (!(den > 0 && num / den >= MIN_PROJECT_FRAME_RATE && num / den <= MAX_PROJECT_FRAME_RATE)) return undefined;
 		const divisor = gcd(num, den);
 		return { num: num / divisor, den: den / divisor };
 	}

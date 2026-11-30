@@ -131,6 +131,18 @@ describe("a project's frame rate", () => {
     }
   });
 
+  it('opens a project whose rate is written upside down at 30, every clip as long as it was', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = newWorld();
+    mounts.push(mount(bundle(project()), before));
+
+    const world = await open({ frameRate: '1001/30000' });
+    expect(world.get(FrameRate)).toEqual({ value: 30, num: 30, den: 1 });
+    expect(timing(world)).toEqual(timing(before));
+    expect(find(world, 'a').get(Computed)?.duration).toBe(123);
+    warn.mockRestore();
+  });
+
   it('takes the stage down for a new rate, since a live mount keeps the frames it was put up with', () => {
     const world = newWorld();
     const code = bundle(project());
@@ -158,10 +170,11 @@ describe("a project's frame rate", () => {
     expect(parseProjectFrameRate('25')).toEqual({ num: 25, den: 1 });
     expect(parseProjectFrameRate(60)).toEqual({ num: 60, den: 1 });
     expect(warn).not.toHaveBeenCalled();
-    for (const typo of ['fast', '24/0', 0, -30, true, { num: 24 }]) {
-      expect(parseProjectFrameRate(typo)).toEqual({ num: 30, den: 1 });
+    // A fraction written upside down is no rate either: at 0.03 fps every clip here would last no frame.
+    for (const typo of ['fast', '24/0', 0, -30, true, { num: 24 }, '1001/30000', 0.5, '0.5']) {
+      expect(parseProjectFrameRate(typo), JSON.stringify(typo)).toEqual({ num: 30, den: 1 });
     }
-    expect(warn).toHaveBeenCalledTimes(6);
+    expect(warn).toHaveBeenCalledTimes(9);
     warn.mockRestore();
   });
 });
